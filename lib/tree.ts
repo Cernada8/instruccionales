@@ -62,14 +62,6 @@ export interface Size {
   w: number;
   h: number;
 }
-export interface Placed {
-  node: TreeNode;
-  x: number;
-  y: number;
-  depth: number;
-  hiddenChildren: number;
-}
-
 const STEP_LINE = /^\s*(?:[-*•·]|\d+[.)])\s+/;
 /** Notas escritas como lista ("- paso") → se muestran como pasos numerados dentro del nodo */
 export const isStepList = (text: string) => text.split("\n").filter((l) => STEP_LINE.test(l)).length >= 2;
@@ -79,6 +71,16 @@ export function stepsOf(text: string): string[] {
     .map((l) => l.trim())
     .filter(Boolean)
     .map((l) => l.replace(STEP_LINE, "").trim());
+}
+
+export type Side = "root" | "right" | "left";
+export interface Placed {
+  node: TreeNode;
+  x: number;
+  y: number;
+  depth: number;
+  side: Side;
+  hiddenChildren: number;
 }
 
 export const H_GAP = 100;
@@ -93,7 +95,7 @@ export function nodeWidth(depth: number, n?: TreeNode) {
 export function estimateHeight(n: TreeNode, depth: number) {
   const w = nodeWidth(depth, n) - 32;
   const charW = depth === 0 ? 11 : 8;
-  const lines = Math.min(3, Math.max(1, Math.ceil((n.title.length || 8) * charW / w)));
+  const lines = Math.min(3, Math.max(1, Math.ceil(((n.title.length || 8) * charW) / w)));
   let h = 26 + lines * (depth === 0 ? 26 : 20);
   if (n.notes && isStepList(n.notes)) {
     const steps = stepsOf(n.notes).slice(0, 12);
@@ -103,12 +105,16 @@ export function estimateHeight(n: TreeNode, depth: number) {
   return h;
 }
 
+/**
+ * Mapa mental equilibrado: la raíz en el centro y sus ramas repartidas a derecha
+ * e izquierda según la altura que ocupa cada una (como XMind). Así el mapa crece
+ * a lo ancho en vez de a lo alto.
+ */
 export function layoutTree(nodes: TreeNode[], measured: Map<string, Size>): Placed[] {
   const root = getRoot(nodes);
   if (!root) return [];
   const map = childrenMap(nodes);
-  const sizeOf = (n: TreeNode, d: number): Size =>
-    measured.get(n.id) ?? { w: nodeWidth(d, n), h: estimateHeight(n, d) };
+  const sizeOf = (n: TreeNode, d: number): Size => measured.get(n.id) ?? { w: nodeWidth(d, n), h: estimateHeight(n, d) };
 
   const subtreeH = new Map<string, number>();
   const measure = (n: TreeNode, d: number): number => {
@@ -126,22 +132,71 @@ export function layoutTree(nodes: TreeNode[], measured: Map<string, Size>): Plac
   measure(root, 0);
 
   const out: Placed[] = [];
-  const countHidden = (id: string): number => descendantsFrom(map, id);
-  const place = (n: TreeNode, d: number, x: number, top: number) => {
+  const stackH = (list: TreeNode[]) => list.reduce((a, k) => a + subtreeH.get(k.id)!, 0) + V_GAP * Math.max(0, list.length - 1);
+
+  // x = borde izquierdo del nodo. En el lado izquierdo los hijos se colocan hacia -x.
+  const place = (n: TreeNode, d: number, x: number, top: number, side: Side) => {
     const size = sizeOf(n, d);
     const h = subtreeH.get(n.id)!;
     const y = top + h / 2 - size.h / 2;
-    out.push({ node: n, x, y, depth: d, hiddenChildren: n.collapsed ? countHidden(n.id) : 0 });
+    out.push({ node: n, x, y, depth: d, side, hiddenChildren: n.collapsed ? descendantsFrom(map, n.id) : 0 });
     if (n.collapsed) return;
     const kids = map.get(n.id) ?? [];
-    const kidsH = kids.reduce((a, k) => a + subtreeH.get(k.id)!, 0) + V_GAP * Math.max(0, kids.length - 1);
-    let cursor = top + h / 2 - kidsH / 2;
+    let cursor = top + h / 2 - stackH(kids) / 2;
     for (const k of kids) {
-      place(k, d + 1, x + size.w + H_GAP, cursor);
+      const kw = sizeOf(k, d + 1).w;
+      const kx = side === "left" ? x - H_GAP - kw : x + size.w + H_GAP;
+      place(k, d + 1, kx, cursor, side);
       cursor += subtreeH.get(k.id)! + V_GAP;
     }
   };
-  place(root, 0, 0, 0);
+
+  // Raíz y reparto de sus ramas entre los dos lados
+  const rootSize = sizeOf(root, 0);
+  const kids = root.collapsed ? [] : map.get(root.id) ?? [];
+  let right: TreeNode[] = kids;
+  let left: TreeNode[] = [];
+  if (kids.length > 1) {
+    // Elige qué ramas van a cada lado para que las dos columnas midan lo más parecido posible
+    // (mantiene el orden original dentro de cada lado).
+    const hs = kids.map((k) => subtreeH.get(k.id)! + V_GAP);
+    let bestMask = 0;
+    let best = Infinity;
+    if (kids.length <= 14) {
+      const full = 1 << kids.length;
+      for (let mask = 1; mask < full - 1; mask++) {
+        if (!(mask & 1)) continue; // la primera rama siempre a la derecha
+        let r = 0, l = 0;
+        for (let i = 0; i < kids.length; i++) (mask >> i) & 1 ? (r += hs[i]) : (l += hs[i]);
+        const score = Math.max(r, l) + Math.abs(r - l) * 0.01;
+        if (score < best - 0.5) {
+          best = score;
+          bestMask = mask;
+        }
+      }
+    } else {
+      let r = 0, l = 0;
+      kids.map((_, i) => i).sort((x, y) => hs[y] - hs[x]).forEach((i) => {
+        if (r <= l) { r += hs[i]; bestMask |= 1 << i; } else l += hs[i];
+      });
+    }
+    right = kids.filter((_, i) => (bestMask >> i) & 1);
+    left = kids.filter((_, i) => !((bestMask >> i) & 1));
+  }
+  const blockH = Math.max(rootSize.h, stackH(right), stackH(left));
+  const rootY = blockH / 2 - rootSize.h / 2;
+  out.push({ node: root, x: 0, y: rootY, depth: 0, side: "root", hiddenChildren: root.collapsed ? descendantsFrom(map, root.id) : 0 });
+  const center = rootY + rootSize.h / 2;
+  let cursor = center - stackH(right) / 2;
+  for (const k of right) {
+    place(k, 1, rootSize.w + H_GAP, cursor, "right");
+    cursor += subtreeH.get(k.id)! + V_GAP;
+  }
+  cursor = center - stackH(left) / 2;
+  for (const k of left) {
+    place(k, 1, -H_GAP - sizeOf(k, 1).w, cursor, "left");
+    cursor += subtreeH.get(k.id)! + V_GAP;
+  }
   return out;
 }
 

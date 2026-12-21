@@ -49,6 +49,8 @@ function EditorInner({ schema }: { schema: Schema }) {
   const nodes = hist.present;
   const [description, setDescription] = useState(schema.description);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selectedId;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [seed, setSeed] = useState<string | null>(null);
   const [dropId, setDropId] = useState<string | null>(null);
@@ -138,8 +140,8 @@ function EditorInner({ schema }: { schema: Schema }) {
   const dataFor = (p: (typeof placed)[number]): HoloNodeData => {
     const childCount = kids.get(p.node.id)?.length ?? 0;
     const prev = dataCache.current.get(p.node.id);
-    if (prev && prev.node === p.node && prev.depth === p.depth && prev.childCount === childCount && prev.hiddenChildren === p.hiddenChildren && prev.accent === category.color) return prev;
-    const d = { node: p.node, depth: p.depth, childCount, hiddenChildren: p.hiddenChildren, accent: category.color };
+    if (prev && prev.node === p.node && prev.depth === p.depth && prev.childCount === childCount && prev.hiddenChildren === p.hiddenChildren && prev.accent === category.color && prev.side === p.side) return prev;
+    const d = { node: p.node, depth: p.depth, childCount, hiddenChildren: p.hiddenChildren, accent: category.color, side: p.side };
     dataCache.current.set(p.node.id, d);
     return d;
   };
@@ -173,6 +175,8 @@ function EditorInner({ schema }: { schema: Schema }) {
           source: p.node.parentId!,
           target: p.node.id,
           type: "holo",
+          sourceHandle: p.side === "left" ? "s-l" : "s-r",
+          targetHandle: p.side === "left" ? "t-r" : "t-l",
           data: { color: p.node.tag !== "none" ? tagColor(p.node.tag) : p.depth === 1 ? category.color : "#3f8fb3", depth: p.depth },
         })),
     [placed, category.color],
@@ -211,8 +215,8 @@ function EditorInner({ schema }: { schema: Schema }) {
         } else {
           // Mapa grande: empezamos legibles junto a la raíz en vez de alejar hasta que no se lea
           const r = placed.find((p) => p.depth === 0);
-          const z = 0.9;
-          if (r) rf.setViewport({ x: 90 - r.x * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z }, { duration: 500 });
+          const z = 0.72;
+          if (r) rf.setViewport({ x: W / 2 - (r.x + 140) * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z }, { duration: 500 });
         }
       });
     }
@@ -225,7 +229,7 @@ function EditorInner({ schema }: { schema: Schema }) {
     if (!p) return;
     pendingFocus.current = null;
     const w = nodeWidth(p.depth, p.node);
-    const screen = rf.flowToScreenPosition({ x: p.x + w, y: p.y });
+    const screen = rf.flowToScreenPosition({ x: p.side === "left" ? p.x : p.x + w, y: p.y });
     const margin = 120;
     const inspectorW = inspectorOpen && selectedId ? 420 : 0;
     if (screen.x > window.innerWidth - margin - inspectorW || screen.y > window.innerHeight - margin || screen.y < margin || screen.x < margin) {
@@ -442,14 +446,19 @@ function EditorInner({ schema }: { schema: Schema }) {
           removeNode(sel.id);
           break;
         case "ArrowLeft":
-          e.preventDefault();
-          if (sel.parentId) setSelectedId(sel.parentId);
-          break;
         case "ArrowRight": {
           e.preventDefault();
-          const first = kids.get(sel.id)?.[0];
-          if (sel.collapsed) toggleCollapse(sel.id);
-          else if (first) setSelectedId(first.id);
+          const side = placed.find((p) => p.node.id === sel.id)?.side ?? "right";
+          // "hacia fuera" depende del lado del mapa en que esté el nodo
+          const outward = side === "left" ? "ArrowLeft" : "ArrowRight";
+          if (e.key === outward || (side === "root" && e.key === "ArrowRight")) {
+            const ch = (kids.get(sel.id) ?? []).filter((c) => side !== "root" || placed.find((p) => p.node.id === c.id)?.side === "right");
+            if (sel.collapsed) toggleCollapse(sel.id);
+            else if (ch[0]) setSelectedId(ch[0].id);
+          } else if (side === "root") {
+            const leftKid = (kids.get(sel.id) ?? []).find((c) => placed.find((p) => p.node.id === c.id)?.side === "left");
+            if (leftKid) setSelectedId(leftKid.id);
+          } else if (sel.parentId) setSelectedId(sel.parentId);
           break;
         }
         case "ArrowUp":
@@ -474,14 +483,15 @@ function EditorInner({ schema }: { schema: Schema }) {
           }
       }
       if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
-        const target =
-          e.key === "ArrowLeft" ? sel.parentId : e.key === "ArrowRight" ? kids.get(sel.id)?.[0]?.id : siblings[idx + (e.key === "ArrowUp" ? -1 : 1)]?.id;
-        if (target) pendingFocus.current = target;
+        setTimeout(() => {
+          const id = selectedRef.current;
+          if (id) pendingFocus.current = id;
+        }, 0);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, editingId, importing, byId, kids, root, addChild, addSibling, removeNode, toggleCollapse, undo, redo, api, video]);
+  }, [selectedId, editingId, importing, byId, kids, root, addChild, addSibling, removeNode, toggleCollapse, undo, redo, api, video, placed]);
 
   /* ───────── export / import de rama ───────── */
   const download = () => {

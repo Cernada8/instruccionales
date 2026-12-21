@@ -1,19 +1,22 @@
 "use client";
-import { BaseEdge, getBezierPath, type EdgeProps, type Edge } from "@xyflow/react";
+import { BaseEdge, getBezierPath, Position, type EdgeProps, type Edge } from "@xyflow/react";
 import { memo } from "react";
 
 export type HoloEdgeData = { color: string; depth: number };
 export type HoloFlowEdge = Edge<HoloEdgeData, "holo">;
 
 function HoloEdgeImpl({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data }: EdgeProps<HoloFlowEdge>) {
-  const [path] = getBezierPath({ sourceX: sourceX + 10, sourceY, targetX: targetX - 2, targetY, sourcePosition, targetPosition, curvature: 0.45 });
+  const toLeft = sourcePosition === Position.Left;
+  const sx = sourceX + (toLeft ? -10 : 10);
+  const tx = targetX + (toLeft ? 2 : -2);
+  const [path] = getBezierPath({ sourceX: sx, sourceY, targetX: tx, targetY, sourcePosition, targetPosition, curvature: 0.45 });
   const color = data?.color ?? "#5ad7ff";
   const w = data?.depth === 1 ? 2.2 : 1.5;
   return (
     <>
       <path d={path} fill="none" stroke={color} strokeOpacity={0.12} strokeWidth={w * 4} />
       <BaseEdge id={id} path={path} style={{ stroke: color, strokeOpacity: 0.85, strokeWidth: w }} />
-      <circle cx={targetX - 2} cy={targetY} r={2.6} fill={color} />
+      <circle cx={tx} cy={targetY} r={2.6} fill={color} />
     </>
   );
 }

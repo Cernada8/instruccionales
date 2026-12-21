@@ -14,6 +14,7 @@ export type HoloNodeData = {
   childCount: number;
   hiddenChildren: number;
   accent: string;
+  side: "root" | "right" | "left";
 };
 export type HoloFlowNode = Node<HoloNodeData, "holo">;
 
@@ -101,15 +102,16 @@ function Steps({ text }: { text: string }) {
 
 function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
   const api = useEditor();
-  const { node, depth, childCount, hiddenChildren, accent } = data;
+  const { node, depth, childCount, hiddenChildren, accent, side } = data;
   const editing = api.editingId === node.id;
   const color = node.tag !== "none" ? tagColor(node.tag) : depth === 0 ? accent : tagColor("none");
   const tagLabel = TAGS.find((t) => t.id === node.tag)?.label;
   const shown = node.videos.slice(0, 3);
 
   return (
-    <div className="node-shell">
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+    <div className={`node-shell side-${side}`}>
+      <Handle id="t-l" type="target" position={Position.Left} isConnectable={false} />
+      <Handle id="t-r" type="target" position={Position.Right} isConnectable={false} />
       <div
         className={`hnode ${depth === 0 ? "is-root" : ""} ${selected ? "is-selected" : ""} ${api.dropId === node.id ? "is-drop" : ""}`}
         style={{ ["--c" as string]: color }}
@@ -191,7 +193,8 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
           +
         </button>
       )}
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      <Handle id="s-r" type="source" position={Position.Right} isConnectable={false} />
+      <Handle id="s-l" type="source" position={Position.Left} isConnectable={false} />
     </div>
   );
 }
