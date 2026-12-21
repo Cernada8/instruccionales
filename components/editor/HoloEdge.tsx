@@ -11,7 +11,7 @@ function HoloEdgeImpl({ id, sourceX, sourceY, targetX, targetY, sourcePosition, 
   const w = data?.depth === 1 ? 2.2 : 1.5;
   return (
     <>
-      <path d={path} fill="none" stroke={color} strokeOpacity={0.14} strokeWidth={w * 5} style={{ filter: "blur(3px)" }} />
+      <path d={path} fill="none" stroke={color} strokeOpacity={0.12} strokeWidth={w * 4} />
       <BaseEdge id={id} path={path} style={{ stroke: color, strokeOpacity: 0.85, strokeWidth: w }} />
       <circle cx={targetX - 2} cy={targetY} r={2.6} fill={color} />
     </>

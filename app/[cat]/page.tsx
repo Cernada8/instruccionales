@@ -7,7 +7,21 @@ import ImportModal from "@/components/ui/ImportModal";
 import { Copy, Plus, Trash, Upload } from "@/components/ui/icons";
 import { getCategory } from "@/lib/categories";
 import { useHud } from "@/lib/hud-store";
-import { createSchema, deleteSchema, duplicateSchema, listSchemas } from "@/lib/repo";
+import { createSchema, deleteSchema, duplicateSchema, friendlyError, listSchemas } from "@/lib/repo";
+import { importMarkdown } from "@/lib/tree";
+
+const SAMPLE = `# Ejemplo: barrido desde media guardia
+## Entrada
+- Underhook profundo por debajo de la axila
+  - Cabeza pegada a su pecho
+  - ⚠️ No dejar el codo lejos del cuerpo
+## Barrido
+1. Agarro su talón con la mano libre
+2. Subo a rodilla y empujo con el hombro
+3. 🔑 El peso va hacia su pierna atrapada
+## Si me hace crossface
+- 🔁 Frame en la cara y recupero la rodilla
+`;
 import type { SchemaSummary } from "@/lib/types";
 
 const fmtDate = (iso: string) =>
@@ -29,7 +43,7 @@ export default function CategoryPage() {
     listSchemas(category.id)
       .then(setItems)
       .catch((e) => {
-        setError(e.message ?? "No se pudieron cargar los esquemas.");
+        setError(friendlyError(e));
         setItems([]);
       });
   }, [category, setScene]);
@@ -43,19 +57,41 @@ export default function CategoryPage() {
   if (!category) notFound();
 
   const create = async () => {
-    const s = await createSchema(category.id, "Nuevo esquema");
-    router.push(`/${category.id}/${s.id}`);
+    try {
+      const s = await createSchema(category.id, "Nuevo esquema");
+      router.push(`/${category.id}/${s.id}`);
+    } catch (e) {
+      setError(friendlyError(e));
+    }
+  };
+
+  const createSample = async () => {
+    try {
+      const d = importMarkdown(SAMPLE, "Ejemplo");
+      const s = await createSchema(category.id, d.title, d.nodes);
+      router.push(`/${category.id}/${s.id}`);
+    } catch (e) {
+      setError(friendlyError(e));
+    }
   };
 
   const remove = async (s: SchemaSummary) => {
     if (!confirm(`¿Eliminar "${s.title}"? No se puede deshacer.`)) return;
-    await deleteSchema(s.id);
-    setItems((prev) => prev?.filter((x) => x.id !== s.id) ?? null);
+    try {
+      await deleteSchema(s.id);
+      setItems((prev) => prev?.filter((x) => x.id !== s.id) ?? null);
+    } catch (e) {
+      setError(friendlyError(e));
+    }
   };
 
   const duplicate = async (s: SchemaSummary) => {
-    await duplicateSchema(s.id);
-    setItems(await listSchemas(category.id));
+    try {
+      await duplicateSchema(s.id);
+      setItems(await listSchemas(category.id));
+    } catch (e) {
+      setError(friendlyError(e));
+    }
   };
 
   return (
@@ -70,7 +106,7 @@ export default function CategoryPage() {
               <Plus /> Nuevo esquema
             </button>
             <button className="btn" onClick={() => setImporting(true)}>
-              <Upload /> Importar .md
+              <Upload /> Importar .xmind
             </button>
             {items && items.length > 3 && (
               <input className="search" type="search" placeholder="Buscar esquema" aria-label="Buscar esquema" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -81,7 +117,17 @@ export default function CategoryPage() {
           {items && items.length === 0 && (
             <div className="hud-panel empty">
               <h3>Aún no hay esquemas de {category.name.toLowerCase()}</h3>
-              <p>Crea uno desde cero o importa los .md que ya tienes de XMind.</p>
+              <p>Importa tus mapas de XMind tal cual o empieza uno desde cero.</p>
+              <ol>
+                <li>Cada nodo es un paso o un detalle. Con <kbd>Tab</kbd> creas uno dentro y con <kbd>Enter</kbd> otro al lado.</li>
+                <li>Pega enlaces de YouTube o Bilibili en el panel derecho y elige el minuto exacto.</li>
+                <li>Todo se guarda solo y solo lo ves tú.</li>
+              </ol>
+              <div className="empty-actions">
+                <button className="btn" onClick={createSample}>
+                  Abrir un ejemplo
+                </button>
+              </div>
             </div>
           )}
 
@@ -121,7 +167,11 @@ export default function CategoryPage() {
           onClose={() => setImporting(false)}
           onImport={async (docs) => {
             const created = [];
-            for (const d of docs) created.push(await createSchema(category.id, d.title, d.nodes));
+            try {
+              for (const d of docs) created.push(await createSchema(category.id, d.title, d.nodes));
+            } catch (e) {
+              setError(friendlyError(e));
+            }
             setImporting(false);
             if (created.length === 1) router.push(`/${category.id}/${created[0].id}`);
             else setItems(await listSchemas(category.id));

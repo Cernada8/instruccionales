@@ -14,6 +14,7 @@ export interface EditorApi {
   commitTitle: (id: string, text: string, after: AfterEdit) => void;
   cancelEdit: () => void;
   addChild: (id: string) => void;
+  addSibling: (id: string) => void;
   toggleCollapse: (id: string) => void;
   play: (v: VideoLink) => void;
   /** teclas pulsadas antes de que el campo de edición tuviera el foco */

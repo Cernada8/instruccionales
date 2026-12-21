@@ -31,33 +31,51 @@ export function formatTime(sec: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
 }
 
-export function parseVideo(url: string): ParsedVideo {
-  let u: URL;
+/** Solo se aceptan enlaces http(s): bloquea javascript:, data:, file: y similares. */
+export function safeUrl(input: string | null | undefined): string | null {
+  if (!input) return null;
+  const raw = String(input).trim();
+  if (raw.length > 2048) return null;
   try {
-    u = new URL(url.trim());
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    if (u.username || u.password) return null;
+    return u.toString();
   } catch {
-    return { provider: "link", start: 0 };
+    return null;
   }
+}
+
+const YT_ID = /^[A-Za-z0-9_-]{11}$/;
+const BV_ID = /^BV[0-9A-Za-z]{10}$/;
+const VIMEO_ID = /^\d{1,12}$/;
+
+export function parseVideo(url: string): ParsedVideo {
+  const safe = safeUrl(url);
+  if (!safe) return { provider: "link", start: 0 };
+  const u = new URL(safe);
   const host = u.hostname.replace(/^www\.|^m\./, "");
   const t = u.searchParams.get("t") || u.searchParams.get("start") || u.hash.replace(/^#t=/, "");
   const start = parseTime(t);
 
-  if (host === "youtu.be") return { provider: "youtube", id: u.pathname.slice(1), start };
-  if (host.endsWith("youtube.com")) {
-    const id =
-      u.searchParams.get("v") ||
-      u.pathname.match(/\/(?:embed|shorts|live)\/([\w-]{6,})/)?.[1] ||
-      undefined;
-    if (id) return { provider: "youtube", id, start };
+  const isHost = (d: string) => host === d || host.endsWith("." + d);
+
+  if (host === "youtu.be") {
+    const id = u.pathname.slice(1).split("/")[0];
+    if (YT_ID.test(id)) return { provider: "youtube", id, start };
   }
-  if (host.endsWith("bilibili.com") || host === "b23.tv") {
-    const bv = u.pathname.match(/(BV[\w]+)/)?.[1];
-    const page = parseInt(u.searchParams.get("p") || "1", 10) || 1;
-    if (bv) return { provider: "bilibili", id: bv, page, start };
+  if (isHost("youtube.com") || isHost("youtube-nocookie.com")) {
+    const id = u.searchParams.get("v") || u.pathname.match(/\/(?:embed|shorts|live)\/([^/?#]+)/)?.[1] || "";
+    if (YT_ID.test(id)) return { provider: "youtube", id, start };
   }
-  if (host.endsWith("vimeo.com")) {
-    const id = u.pathname.match(/\/(\d+)/)?.[1];
-    if (id) return { provider: "vimeo", id, start };
+  if (isHost("bilibili.com")) {
+    const bv = u.pathname.match(/(BV[0-9A-Za-z]+)/)?.[1] ?? "";
+    const page = Math.min(999, Math.max(1, parseInt(u.searchParams.get("p") || "1", 10) || 1));
+    if (BV_ID.test(bv)) return { provider: "bilibili", id: bv, page, start };
+  }
+  if (isHost("vimeo.com")) {
+    const id = u.pathname.match(/\/(\d+)/)?.[1] ?? "";
+    if (VIMEO_ID.test(id)) return { provider: "vimeo", id, start };
   }
   if (/\.(mp4|webm|mov|m4v)$/i.test(u.pathname)) return { provider: "file", start };
   return { provider: "link", start };
@@ -65,7 +83,7 @@ export function parseVideo(url: string): ParsedVideo {
 
 export function embedUrl(url: string, startOverride?: number): string | null {
   const p = parseVideo(url);
-  const start = Math.floor(startOverride ?? p.start);
+  const start = Math.max(0, Math.min(86400 * 2, Math.floor(startOverride ?? p.start) || 0));
   switch (p.provider) {
     case "youtube":
       return `https://www.youtube-nocookie.com/embed/${p.id}?autoplay=1&rel=0&modestbranding=1&start=${start}`;
@@ -74,7 +92,7 @@ export function embedUrl(url: string, startOverride?: number): string | null {
     case "vimeo":
       return `https://player.vimeo.com/video/${p.id}?autoplay=1#t=${start}s`;
     case "file":
-      return url;
+      return safeUrl(url);
     default:
       return null;
   }

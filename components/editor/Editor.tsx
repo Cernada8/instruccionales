@@ -13,7 +13,7 @@ import {
 import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCategory, tagColor } from "@/lib/categories";
-import { saveSchema } from "@/lib/repo";
+import { friendlyError, saveSchema } from "@/lib/repo";
 import { childrenMap, descendants, estimateHeight, exportMarkdown, getRoot, layoutTree, newNode, nodeWidth, uid, type Size } from "@/lib/tree";
 import type { Schema, TreeNode, VideoLink } from "@/lib/types";
 import TopBar from "@/components/ui/TopBar";
@@ -24,6 +24,8 @@ import HoloEdge, { type HoloFlowEdge } from "./HoloEdge";
 import Inspector from "./Inspector";
 import Player from "./Player";
 import { EditorCtx, type AfterEdit, type EditorApi } from "./context";
+import { useAnimatedLayout, type Pt } from "./useAnimatedLayout";
+import type { HoloNodeData } from "./HoloNode";
 
 const nodeTypes = { holo: HoloNode };
 const edgeTypes = { holo: HoloEdge };
@@ -55,6 +57,8 @@ function EditorInner({ schema }: { schema: Schema }) {
   const [video, setVideo] = useState<VideoLink | null>(null);
   const [importing, setImporting] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [measureTick, setMeasureTick] = useState(0);
   const measured = useRef(new Map<string, Size>());
   const pendingFocus = useRef<string | null>(null);
@@ -105,8 +109,10 @@ function EditorInner({ schema }: { schema: Schema }) {
         const r = getRoot(latest.current.nodes);
         await saveSchema({ id: schema.id, title: r?.title || "Sin título", description: latest.current.description, nodes: latest.current.nodes });
         setSaveState("saved");
-      } catch {
+        setSaveError(null);
+      } catch (e) {
         setSaveState("error");
+        setSaveError(friendlyError(e));
       }
     }, 700);
     return () => clearTimeout(t);
@@ -123,27 +129,40 @@ function EditorInner({ schema }: { schema: Schema }) {
   const placed = useMemo(() => layoutTree(nodes, measured.current), [nodes, measureTick]); // eslint-disable-line react-hooks/exhaustive-deps
   const dragSet = useMemo(() => (drag ? new Set([drag.id, ...descendants(nodes, drag.id)]) : null), [drag, nodes]);
 
-  const flowNodes: HoloFlowNode[] = useMemo(
-    () =>
-      placed.map((p) => {
-        const moving = dragSet?.has(p.node.id);
-        const m = measured.current.get(p.node.id);
-        return {
-          // estimación inicial: así React Flow pinta el nodo nuevo al instante (sin esperar a medirlo)
-          measured: m ? { width: m.w, height: m.h } : { width: nodeWidth(p.depth), height: estimateHeight(p.node, p.depth) },
-          id: p.node.id,
-          type: "holo",
-          position: { x: p.x + (moving ? drag!.dx : 0), y: p.y + (moving ? drag!.dy : 0) },
-          data: { node: p.node, depth: p.depth, childCount: kids.get(p.node.id)?.length ?? 0, hiddenChildren: p.hiddenChildren, accent: category.color },
-          selected: p.node.id === selectedId,
-          draggable: p.depth > 0 && editingId !== p.node.id,
-          className: moving ? "dragging" : undefined,
-          style: { width: nodeWidth(p.depth) },
-          zIndex: moving ? 10 : 0,
-        };
-      }),
-    [placed, dragSet, drag, kids, selectedId, editingId, category.color],
-  );
+  const targets = useMemo(() => new Map<string, Pt>(placed.map((p) => [p.node.id, { x: p.x, y: p.y }])), [placed]);
+  const parents = useMemo(() => new Map(placed.map((p) => [p.node.id, p.node.parentId])), [placed]);
+  const animated = useAnimatedLayout(targets, parents, Boolean(drag));
+
+  // Reutiliza el objeto data de cada nodo si nada cambió → React Flow no vuelve a pintar ese nodo
+  const dataCache = useRef(new Map<string, HoloNodeData>());
+  const dataFor = (p: (typeof placed)[number]): HoloNodeData => {
+    const childCount = kids.get(p.node.id)?.length ?? 0;
+    const prev = dataCache.current.get(p.node.id);
+    if (prev && prev.node === p.node && prev.depth === p.depth && prev.childCount === childCount && prev.hiddenChildren === p.hiddenChildren && prev.accent === category.color) return prev;
+    const d = { node: p.node, depth: p.depth, childCount, hiddenChildren: p.hiddenChildren, accent: category.color };
+    dataCache.current.set(p.node.id, d);
+    return d;
+  };
+
+  const flowNodes: HoloFlowNode[] = placed.map((p) => {
+    const moving = dragSet?.has(p.node.id);
+    const m = measured.current.get(p.node.id);
+    const pos = animated.get(p.node.id) ?? { x: p.x, y: p.y };
+    const w = nodeWidth(p.depth, p.node);
+    return {
+      id: p.node.id,
+      type: "holo",
+      // estimación inicial: así React Flow pinta el nodo nuevo al instante (sin esperar a medirlo)
+      measured: m ? { width: m.w, height: m.h } : { width: w, height: estimateHeight(p.node, p.depth) },
+      position: { x: pos.x + (moving ? drag!.dx : 0), y: pos.y + (moving ? drag!.dy : 0) },
+      data: dataFor(p),
+      selected: p.node.id === selectedId,
+      draggable: p.depth > 0 && editingId !== p.node.id,
+      className: moving ? "dragging" : undefined,
+      style: { width: w },
+      zIndex: moving ? 10 : 0,
+    };
+  });
 
   const flowEdges: HoloFlowEdge[] = useMemo(
     () =>
@@ -178,7 +197,24 @@ function EditorInner({ schema }: { schema: Schema }) {
   useEffect(() => {
     if (!firstFit.current && measureTick > 0) {
       firstFit.current = true;
-      requestAnimationFrame(() => rf.fitView({ padding: 0.25, maxZoom: 1.1, duration: 600 }));
+      requestAnimationFrame(() => {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const p of placed) {
+          const sz = measured.current.get(p.node.id) ?? { w: nodeWidth(p.depth, p.node), h: estimateHeight(p.node, p.depth) };
+          minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+          maxX = Math.max(maxX, p.x + sz.w); maxY = Math.max(maxY, p.y + sz.h);
+        }
+        const W = window.innerWidth, H = window.innerHeight - 160;
+        const fit = Math.min(W / (maxX - minX + 160), H / (maxY - minY + 80));
+        if (fit >= 0.62) {
+          rf.fitView({ padding: 0.2, maxZoom: 1.05, duration: 500 });
+        } else {
+          // Mapa grande: empezamos legibles junto a la raíz en vez de alejar hasta que no se lea
+          const r = placed.find((p) => p.depth === 0);
+          const z = 0.9;
+          if (r) rf.setViewport({ x: 90 - r.x * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z }, { duration: 500 });
+        }
+      });
     }
   }, [measureTick, rf]);
 
@@ -188,7 +224,7 @@ function EditorInner({ schema }: { schema: Schema }) {
     const p = placed.find((x) => x.node.id === id);
     if (!p) return;
     pendingFocus.current = null;
-    const w = nodeWidth(p.depth);
+    const w = nodeWidth(p.depth, p.node);
     const screen = rf.flowToScreenPosition({ x: p.x + w, y: p.y });
     const margin = 120;
     const inspectorW = inspectorOpen && selectedId ? 420 : 0;
@@ -284,6 +320,7 @@ function EditorInner({ schema }: { schema: Schema }) {
         setSeed(null);
       },
       addChild,
+      addSibling,
       toggleCollapse,
       play: setVideo,
       takeTypeAhead: () => {
@@ -292,7 +329,7 @@ function EditorInner({ schema }: { schema: Schema }) {
         return t;
       },
     }),
-    [editingId, dropId, seed, commitTitle, addChild, toggleCollapse],
+    [editingId, dropId, seed, commitTitle, addChild, addSibling, toggleCollapse],
   );
 
   /* ───────── arrastrar: reordenar o cambiar de padre ───────── */
@@ -370,6 +407,11 @@ function EditorInner({ schema }: { schema: Schema }) {
         return;
       }
       if (isTyping(e.target) || editingId || importing) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        setHelpOpen((v) => !v);
+        return;
+      }
       const sel = selectedId ? byId.get(selectedId) : null;
 
       if (!sel) {
@@ -507,7 +549,7 @@ function EditorInner({ schema }: { schema: Schema }) {
           minZoom={0.15}
           maxZoom={2}
           proOptions={{ hideAttribution: true }}
-          onlyRenderVisibleElements={nodes.length > 250}
+          onlyRenderVisibleElements={nodes.length > 150}
         >
           <Background variant={BackgroundVariant.Dots} gap={26} size={1.2} color="#1c5573" />
           <MiniMap
@@ -543,7 +585,7 @@ function EditorInner({ schema }: { schema: Schema }) {
           <Center />
         </button>
         <span className="divider" />
-        <button className="btn icon ghost" onClick={() => setImporting(true)} title="Importar rama desde .md" aria-label="Importar rama desde Markdown">
+        <button className="btn icon ghost" onClick={() => setImporting(true)} title="Importar una rama desde .xmind o .md" aria-label="Importar una rama desde XMind">
           <Upload />
         </button>
         <button className="btn icon ghost" onClick={download} title="Descargar .md (XMind)" aria-label="Descargar Markdown">
@@ -558,8 +600,11 @@ function EditorInner({ schema }: { schema: Schema }) {
         >
           <Panel />
         </button>
+        <button className="btn ghost" onClick={() => setHelpOpen(true)} aria-label="Ver atajos y ayuda">
+          ?
+        </button>
         <span className="kbd-hint">
-          <kbd>Tab</kbd> hijo <kbd>Enter</kbd> hermano <kbd>Espacio</kbd> plegar · escribe para editar
+          <kbd>Tab</kbd> hijo <kbd>Enter</kbd> debajo <kbd>Espacio</kbd> plegar
         </span>
       </div>
 
@@ -580,6 +625,44 @@ function EditorInner({ schema }: { schema: Schema }) {
       </AnimatePresence>
 
       <AnimatePresence>{video && <Player key={video.id} video={video} onClose={() => setVideo(null)} />}</AnimatePresence>
+
+      {saveError && (
+        <div className="toast hud-panel is-error" role="alert">
+          {saveError}
+        </div>
+      )}
+
+      {helpOpen && (
+        <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && setHelpOpen(false)} onKeyDown={(e) => e.key === "Escape" && setHelpOpen(false)}>
+          <div className="modal help hud-panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
+            <h2 id="help-title">Cómo se usa</h2>
+            <h3>Con teclado</h3>
+            <dl>
+              <dt><kbd>Tab</kbd></dt><dd>Crear un nodo dentro del seleccionado</dd>
+              <dt><kbd>Enter</kbd></dt><dd>Crear un nodo debajo (o terminar de escribir)</dd>
+              <dt>Escribir</dt><dd>Con un nodo seleccionado, empiezas a escribir su título</dd>
+              <dt><kbd>F2</kbd> o doble clic</dt><dd>Editar el título</dd>
+              <dt>Flechas</dt><dd>Moverte por el esquema</dd>
+              <dt><kbd>Espacio</kbd></dt><dd>Plegar o desplegar una rama</dd>
+              <dt><kbd>Supr</kbd></dt><dd>Borrar el nodo y lo que cuelga de él</dd>
+              <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt><dd>Deshacer (con <kbd>Mayús</kbd>, rehacer)</dd>
+            </dl>
+            <h3>Con ratón o en el móvil</h3>
+            <dl>
+              <dt>+ a la derecha</dt><dd>Añade un nodo dentro</dd>
+              <dt>+ debajo</dt><dd>Añade un nodo al mismo nivel</dd>
+              <dt>Arrastrar</dt><dd>Suéltalo sobre otro nodo para moverlo dentro, o arriba/abajo para reordenar</dd>
+              <dt>Panel derecho</dt><dd>Título, tipo, notas y vídeos con su minuto</dd>
+            </dl>
+            <p>Escribe las notas como lista (una línea por paso empezando con «-») y se verán numeradas en el nodo.</p>
+            <div className="modal-actions">
+              <button className="btn primary" onClick={() => setHelpOpen(false)} autoFocus>
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {importing && (
         <ImportModal multiple={false} onClose={() => setImporting(false)} onImport={(docs) => docs[0] && importBranch(docs[0])} />

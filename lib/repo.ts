@@ -1,12 +1,22 @@
 "use client";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { CategoryId, Schema, SchemaSummary, TreeNode } from "./types";
-import { newNode } from "./tree";
+import { LIMITS, newNode, sanitizeNode } from "./tree";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 export const isCloud = Boolean(URL_ && KEY);
+
+/** Traduce los errores de Supabase a mensajes que entiende cualquiera. */
+export function friendlyError(e: unknown): string {
+  const msg = (e as { message?: string })?.message ?? String(e);
+  if (/máximo de 500/.test(msg)) return "Has llegado al máximo de 500 esquemas. Borra alguno para crear más.";
+  if (/schemas_nodes_size|too large|payload/i.test(msg)) return "Este esquema es demasiado grande para guardarlo. Divide la rama en otro esquema.";
+  if (/JWT|session|not authenticated|401/i.test(msg)) return "Tu sesión ha caducado. Vuelve a entrar.";
+  if (/Failed to fetch|NetworkError|network/i.test(msg)) return "Sin conexión. Los cambios se guardarán cuando vuelvas a tener internet.";
+  return "No se ha podido guardar. Inténtalo de nuevo en unos segundos.";
+}
 
 let _sb: SupabaseClient | null = null;
 export function supabase(): SupabaseClient {
@@ -25,7 +35,7 @@ const summarize = (s: Schema): SchemaSummary => {
 };
 
 /* ─────────────── almacenamiento local (sin Supabase) ─────────────── */
-const LS_KEY = "kuzushi.schemas.v1";
+const LS_KEY = "laboratorio.schemas.v1";
 const readLocal = (): Schema[] => {
   if (typeof window === "undefined") return [];
   try {
@@ -78,7 +88,8 @@ export async function createSchema(
   nodes?: TreeNode[],
   description = "",
 ): Promise<Schema> {
-  const initial = nodes ?? [newNode(null, title)];
+  title = title.slice(0, LIMITS.title) || "Nuevo esquema";
+  const initial = (nodes ?? [newNode(null, title)]).slice(0, LIMITS.nodes).map(sanitizeNode);
   if (!isCloud) {
     const now = new Date().toISOString();
     const s: Schema = { id: crypto.randomUUID(), category, title, description, nodes: initial, created_at: now, updated_at: now };
@@ -94,7 +105,13 @@ export async function createSchema(
   return data as Schema;
 }
 
-export async function saveSchema(s: Pick<Schema, "id" | "title" | "description" | "nodes">): Promise<void> {
+export async function saveSchema(input: Pick<Schema, "id" | "title" | "description" | "nodes">): Promise<void> {
+  const s = {
+    id: input.id,
+    title: input.title.slice(0, LIMITS.title) || "Sin título",
+    description: input.description.slice(0, 2000),
+    nodes: input.nodes.slice(0, LIMITS.nodes).map(sanitizeNode),
+  };
   if (!isCloud) {
     const all = readLocal();
     const i = all.findIndex((x) => x.id === s.id);

@@ -1,57 +1,50 @@
-# KUZUSHI
+# Laboratorio
 
-Tus instruccionales de BJJ como mapas mentales holográficos: **Guardia**, **Pasajes** y **Derribos**.
-Next.js 15 · React Three Fiber · React Flow · Supabase · Vercel.
+Tus instruccionales de BJJ como esquemas: **Guardia**, **Pasajes** y **Derribos**.
+Next.js 15 · React Three Fiber · React Flow · Supabase · Vercel. En producción: https://instruccionales.vercel.app
 
-## Arrancar en local
+## Para tus amigos
 
-```bash
-npm install
-npm run dev        # http://localhost:3000
-```
-
-Sin variables de entorno funciona en **modo local** (guarda en el navegador). Para la nube:
-
-## Supabase
-
-1. Crea un proyecto en supabase.com.
-2. SQL Editor → pega y ejecuta `supabase/schema.sql` (tabla `schemas` con RLS: cada usuario solo ve lo suyo).
-3. Project Settings → API → copia `URL` y `anon key` a `.env.local` (mira `.env.example`).
-4. Entra en la app y crea tu cuenta. Después, en Authentication → Sign In / Providers, desactiva
-   "Allow new users to sign up" para que nadie más pueda registrarse.
-
-## Vercel
-
-1. Sube el proyecto a GitHub e impórtalo en Vercel (detecta Next.js solo).
-2. Añade `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` en Environment Variables.
-3. Deploy.
-
-## Editor: atajos
-
-| Tecla | Acción |
-| --- | --- |
-| `Tab` | Nodo hijo |
-| `Enter` | Nodo hermano (si estás escribiendo, confirma) |
-| Escribir con un nodo seleccionado | Reemplaza su título |
-| `F2` / doble clic | Editar título |
-| Flechas | Moverte por el árbol |
-| `Espacio` | Plegar / desplegar rama |
-| `Supr` / `Retroceso` | Borrar rama |
-| `Ctrl/Cmd + Z` · `Ctrl/Cmd + Shift + Z` | Deshacer · Rehacer |
-| Arrastrar un nodo sobre otro | Cambiarlo de padre |
-| Arrastrar arriba/abajo | Reordenar entre hermanos |
-
-Vídeos: YouTube, Bilibili (incluye `?p=` de cada parte), Vimeo y .mp4. El minuto se lee del enlace (`?t=`)
-o lo pones a mano; el reproductor abre justo ahí.
+Pásales el enlace. Cada uno pulsa **Crear cuenta nueva**, confirma el email y tiene su propio laboratorio:
+nadie ve los esquemas de nadie (Row Level Security en Supabase). Si olvidan la contraseña, hay "He olvidado mi contraseña".
 
 ## Importar desde XMind
 
-En cada categoría → **Importar .md** (admite varios archivos a la vez). Reglas:
-`#` raíz, `##`/`###` ramas, listas con sangría = sub-ramas, `1.` = Paso,
-`⚠️`/`Error:` = Error común, `🔑`/`Clave:` = Detalle clave, `🔁`/`Contra:` = Contra,
-`[texto](url) (12:30)` = vídeo con minuto. **Descargar .md** en el editor exporta en el mismo formato.
+En cada categoría → **Importar .xmind** (admite varios archivos a la vez, y también .md).
+- Cada tema es un nodo; los temas llamados "VIDEO" con enlace se pegan como vídeo a su técnica.
+- Los temas escritos como lista ("- paso") se convierten en "Opción N" con los pasos numerados.
+
+## Editor
+
+| Acción | Cómo |
+| --- | --- |
+| Nodo dentro | `Tab` o el **+** de la derecha |
+| Nodo debajo | `Enter` o el **+** de abajo |
+| Editar | escribir con el nodo seleccionado, `F2` o doble clic |
+| Moverse | flechas |
+| Plegar rama | `Espacio` o el botón **–** |
+| Borrar rama | `Supr` |
+| Deshacer / rehacer | `Ctrl/Cmd+Z` · `Ctrl/Cmd+Shift+Z` |
+| Mover nodos | arrastrar sobre otro (cambia de padre) o arriba/abajo (reordena) |
+| Ayuda | `?` |
+
+Vídeos: YouTube, Bilibili (incluida la parte `?p=`), Vimeo y .mp4, con minuto de inicio.
+
+## Desarrollo
+
+```bash
+npm install
+npm run dev   # usa .env.local; sin él funciona en modo local (localStorage)
+```
+
+## Seguridad
+
+- Supabase: RLS en `schemas` (solo el dueño lee/escribe), sin acceso `anon`, límites de tamaño, máximo 500 esquemas por usuario,
+  dueño inmutable, funciones sin `EXECUTE` público. Contraseñas: mínimo 8 con letras y números; confirmación por email.
+- Web: CSP estricta, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS.
+  Solo se aceptan enlaces `http(s)`; los reproductores van en iframes con `sandbox`.
+- Esquema SQL completo en `supabase/schema.sql`.
 
 ## Skills de Three.js
 
-`.claude/skills/` incluye las skills de [cloudai-x/threejs-skills](https://github.com/cloudai-x/threejs-skills) (MIT):
-R3F, rendimiento, postprocesado, interacción, animación y fundamentos. Claude Code las carga solas al trabajar en este repo.
+`.claude/skills/` incluye las skills de [cloudai-x/threejs-skills](https://github.com/cloudai-x/threejs-skills) (MIT).

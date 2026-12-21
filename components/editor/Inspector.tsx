@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { TAGS } from "@/lib/categories";
 import { uid } from "@/lib/tree";
 import type { TreeNode, VideoLink } from "@/lib/types";
-import { formatTime, parseTime, parseVideo, providerName, thumbnail } from "@/lib/video";
+import { formatTime, parseTime, parseVideo, providerName, safeUrl, thumbnail } from "@/lib/video";
 import { Close, Play, Plus, Trash } from "@/components/ui/icons";
 
 interface Props {
@@ -24,11 +24,21 @@ export default function Inspector({ node, isRoot, description, onDescription, on
   const [time, setTime] = useState("");
   const parsed = url ? parseVideo(url) : null;
 
+  const [urlError, setUrlError] = useState<string | null>(null);
   const addVideo = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!url.trim()) return;
-    const p = parseVideo(url);
-    const v: VideoLink = { id: uid(), url: url.trim(), label: label.trim(), start: time ? parseTime(time) : p.start };
+    const clean = safeUrl(url);
+    if (!clean) {
+      setUrlError("Pega un enlace que empiece por https://");
+      return;
+    }
+    if (node.videos.length >= 30) {
+      setUrlError("Máximo 30 vídeos por nodo.");
+      return;
+    }
+    setUrlError(null);
+    const p = parseVideo(clean);
+    const v: VideoLink = { id: uid(), url: clean, label: label.trim().slice(0, 300), start: time ? parseTime(time) : p.start };
     onChange({ videos: [...node.videos, v] });
     setUrl("");
     setLabel("");
@@ -62,7 +72,7 @@ export default function Inspector({ node, isRoot, description, onDescription, on
       <div className="inspector-scroll">
         <label className="field">
           <span>{isRoot ? "Nombre del instruccional" : "Título"}</span>
-          <input className="input" value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
+          <input className="input" maxLength={300} value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
         </label>
 
         {isRoot ? (
@@ -88,7 +98,8 @@ export default function Inspector({ node, isRoot, description, onDescription, on
           <textarea
             className="textarea"
             value={node.notes}
-            placeholder="Detalles, grips, posición de la cadera…"
+            placeholder={"Detalles, grips, posición de la cadera…\nEscribe una línea por paso empezando con «-» y se verán numerados."}
+            maxLength={5000}
             onChange={(e) => onChange({ notes: e.target.value }, `notes-${node.id}`)}
           />
         </label>
@@ -106,7 +117,7 @@ export default function Inspector({ node, isRoot, description, onDescription, on
                     <span className="vcard-provider">{providerName[p.provider]}</span>
                   </button>
                   <div className="vcard-info">
-                    <input value={v.label} placeholder="Nombre del clip" aria-label="Nombre del clip" onChange={(e) => patchVideo(v.id, { label: e.target.value })} />
+                    <input value={v.label} maxLength={300} placeholder="Nombre del clip" aria-label="Nombre del clip" onChange={(e) => patchVideo(v.id, { label: e.target.value })} />
                     <label className="vcard-time">
                       Minuto
                       <input
@@ -143,6 +154,7 @@ export default function Inspector({ node, isRoot, description, onDescription, on
                 {parsed.start ? ` · empieza en ${formatTime(parsed.start)}` : ""}
               </span>
             )}
+            {urlError && <span className="err" role="alert">{urlError}</span>}
             <button className="btn" disabled={!url.trim()}>
               <Plus /> Añadir vídeo
             </button>

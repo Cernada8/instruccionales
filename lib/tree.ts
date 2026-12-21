@@ -1,5 +1,7 @@
 import type { NodeTag, TreeNode, VideoLink } from "./types";
-import { formatTime, parseTime, parseVideo } from "./video";
+import { formatTime, parseTime, parseVideo, safeUrl } from "./video";
+
+export const LIMITS = { title: 300, notes: 5000, videos: 30, nodes: 3000 } as const;
 
 export const uid = () =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -68,20 +70,35 @@ export interface Placed {
   hiddenChildren: number;
 }
 
-export const H_GAP = 72;
-export const V_GAP = 18;
+const STEP_LINE = /^\s*(?:[-*•·]|\d+[.)])\s+/;
+/** Notas escritas como lista ("- paso") → se muestran como pasos numerados dentro del nodo */
+export const isStepList = (text: string) => text.split("\n").filter((l) => STEP_LINE.test(l)).length >= 2;
+export function stepsOf(text: string): string[] {
+  return text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => l.replace(STEP_LINE, "").trim());
+}
 
-export function nodeWidth(depth: number) {
+export const H_GAP = 100;
+export const V_GAP = 22;
+
+export function nodeWidth(depth: number, n?: TreeNode) {
+  if (n && isStepList(n.notes)) return 340;
   return depth === 0 ? 280 : depth === 1 ? 260 : 240;
 }
 
 /** Altura estimada antes de que el DOM la mida. */
 export function estimateHeight(n: TreeNode, depth: number) {
-  const w = nodeWidth(depth) - 32;
+  const w = nodeWidth(depth, n) - 32;
   const charW = depth === 0 ? 11 : 8;
   const lines = Math.min(3, Math.max(1, Math.ceil((n.title.length || 8) * charW / w)));
   let h = 26 + lines * (depth === 0 ? 26 : 20);
-  if (n.notes) h += 22;
+  if (n.notes && isStepList(n.notes)) {
+    const steps = stepsOf(n.notes).slice(0, 12);
+    h += 12 + steps.reduce((a, st) => a + 18 * Math.max(1, Math.ceil((st.length * 7.2) / (w - 26))), 0) + steps.length * 4;
+  } else if (n.notes) h += 22;
   if (n.videos.length) h += 10 + Math.min(n.videos.length, 3) * 30;
   return h;
 }
@@ -91,7 +108,7 @@ export function layoutTree(nodes: TreeNode[], measured: Map<string, Size>): Plac
   if (!root) return [];
   const map = childrenMap(nodes);
   const sizeOf = (n: TreeNode, d: number): Size =>
-    measured.get(n.id) ?? { w: nodeWidth(d), h: estimateHeight(n, d) };
+    measured.get(n.id) ?? { w: nodeWidth(d, n), h: estimateHeight(n, d) };
 
   const subtreeH = new Map<string, number>();
   const measure = (n: TreeNode, d: number): number => {
@@ -166,12 +183,14 @@ function extractLinks(text: string): { rest: string; videos: VideoLink[] } {
   const timeMatch = text.match(TIME_RE);
   const lineStart = timeMatch ? parseTime(timeMatch[1]) : 0;
   const rest = text.replace(LINK_RE, (_m, label: string | undefined, url1: string | undefined, url2: string | undefined) => {
-    const url = (url1 || url2)!;
+    const url = safeUrl(url1 || url2);
+    if (!url) return "";
     const p = parseVideo(url);
+    if (videos.length >= LIMITS.videos) return "";
     videos.push({
       id: uid(),
       url,
-      label: (label || "").replace(/^▶\s*/, "").trim(),
+      label: (label || "").replace(/^▶\s*/, "").trim().slice(0, LIMITS.title),
       start: p.start || lineStart,
     });
     return "";
@@ -256,7 +275,10 @@ export function importMarkdown(md: string, fallbackTitle = "Esquema importado"):
     root = newNode(null, fallbackTitle);
     nodes.push(root);
   }
-  return { title: (root as TreeNode).title, nodes };
+  const clean = nodes.slice(0, LIMITS.nodes).map(sanitizeNode);
+  const ids = new Set(clean.map((n) => n.id));
+  const safe = clean.filter((n) => n.parentId === null || ids.has(n.parentId));
+  return { title: (root as TreeNode).title.slice(0, LIMITS.title), nodes: safe };
 }
 
 const videoMd = (v: VideoLink) => {
@@ -286,4 +308,27 @@ export function exportMarkdown(nodes: TreeNode[]): string {
   };
   walk(root, 0);
   return out.join("\n").trim() + "\n";
+}
+
+/** Recorta y normaliza un nodo antes de guardarlo (la base de datos también limita tamaños). */
+export function sanitizeNode(n: TreeNode): TreeNode {
+  const tags = ["none", "paso", "clave", "error", "contra"] as const;
+  return {
+    id: String(n.id).slice(0, 40),
+    parentId: n.parentId === null ? null : String(n.parentId).slice(0, 40),
+    title: String(n.title ?? "").slice(0, LIMITS.title),
+    notes: String(n.notes ?? "").slice(0, LIMITS.notes),
+    tag: (tags as readonly string[]).includes(n.tag) ? n.tag : "none",
+    collapsed: Boolean(n.collapsed) || undefined,
+    videos: (Array.isArray(n.videos) ? n.videos : [])
+      .map((v) => ({ ...v, url: safeUrl(v.url) ?? "" }))
+      .filter((v) => v.url)
+      .slice(0, LIMITS.videos)
+      .map((v) => ({
+        id: String(v.id).slice(0, 40),
+        url: v.url,
+        label: String(v.label ?? "").slice(0, LIMITS.title),
+        start: Math.max(0, Math.min(172800, Math.floor(Number(v.start) || 0))),
+      })),
+  };
 }

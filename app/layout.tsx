@@ -8,11 +8,12 @@ const display = Chakra_Petch({ subsets: ["latin"], weight: ["300", "400", "500",
 const body = Barlow({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body" });
 
 export const metadata: Metadata = {
-  title: "KUZUSHI · Esquemas de BJJ",
-  description: "Tus instruccionales de jiu-jitsu convertidos en esquemas: guardia, pasajes y derribos.",
+  title: "Laboratorio · Esquemas de BJJ",
+  description: "Tus instruccionales de jiu-jitsu en esquemas: guardia, pasajes y derribos.",
+  robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { themeColor: "#020a12", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#020c10", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

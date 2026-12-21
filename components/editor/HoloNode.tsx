@@ -2,6 +2,7 @@
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { tagColor, TAGS } from "@/lib/categories";
+import { isStepList, stepsOf } from "@/lib/tree";
 import type { TreeNode } from "@/lib/types";
 import { formatTime, thumbnail } from "@/lib/video";
 import { Play } from "@/components/ui/icons";
@@ -85,6 +86,19 @@ function EditField({ id, initial, seed }: { id: string; initial: string; seed: s
   );
 }
 
+function Steps({ text }: { text: string }) {
+  const steps = stepsOf(text);
+  const shown = steps.slice(0, 12);
+  return (
+    <ol className="hnode-steps">
+      {shown.map((s, i) => (
+        <li key={i}>{s}</li>
+      ))}
+      {steps.length > shown.length && <li className="more">+{steps.length - shown.length} pasos más</li>}
+    </ol>
+  );
+}
+
 function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
   const api = useEditor();
   const { node, depth, childCount, hiddenChildren, accent } = data;
@@ -111,7 +125,7 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
         ) : (
           <div className={`hnode-title ${node.title ? "" : "placeholder"}`}>{node.title || "Sin título"}</div>
         )}
-        {node.notes && !editing && <div className="hnode-notes">{node.notes.split("\n")[0]}</div>}
+        {node.notes && !editing && (isStepList(node.notes) ? <Steps text={node.notes} /> : <div className="hnode-notes">{node.notes.split("\n")[0]}</div>)}
         {shown.length > 0 && (
           <div className="hnode-videos">
             {shown.map((v) => {
@@ -138,27 +152,40 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
           </div>
         )}
       </div>
-      {childCount > 0 && (
+      <div className="node-tools nodrag">
+        {childCount > 0 && (
+          <button
+            className="collapse-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              api.toggleCollapse(node.id);
+            }}
+            aria-label={node.collapsed ? `Desplegar ${hiddenChildren} nodos` : "Plegar rama"}
+            title={node.collapsed ? "Desplegar rama (Espacio)" : "Plegar rama (Espacio)"}
+          >
+            {node.collapsed ? hiddenChildren : "–"}
+          </button>
+        )}
         <button
-          className="collapse-btn nodrag"
-          onClick={(e) => {
-            e.stopPropagation();
-            api.toggleCollapse(node.id);
-          }}
-          aria-label={node.collapsed ? `Desplegar ${hiddenChildren} nodos` : "Plegar rama"}
-          title={node.collapsed ? "Desplegar rama" : "Plegar rama"}
-        >
-          {node.collapsed ? hiddenChildren : "–"}
-        </button>
-      )}
-      {childCount === 0 && (
-        <button
-          className="add-child nodrag"
+          className="add-child"
           aria-label="Añadir nodo hijo"
           title="Añadir hijo (Tab)"
           onClick={(e) => {
             e.stopPropagation();
             api.addChild(node.id);
+          }}
+        >
+          +
+        </button>
+      </div>
+      {depth > 0 && (
+        <button
+          className="add-sibling nodrag"
+          aria-label="Añadir nodo debajo"
+          title="Añadir debajo (Enter)"
+          onClick={(e) => {
+            e.stopPropagation();
+            api.addSibling(node.id);
           }}
         >
           +

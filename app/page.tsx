@@ -39,8 +39,7 @@ export default function Home() {
       <TopBar />
       <main className="home">
         <div className="home-head">
-          <h1 className="home-title">KUZUSHI</h1>
-          <p className="home-sub">Tus instruccionales, convertidos en mapas que se leen de un vistazo. Elige por dónde empezar.</p>
+          <h1 className="home-title">LABORATORIO</h1>
         </div>
         <div />
         <nav className="portals" aria-label="Categorías">
@@ -68,7 +67,7 @@ export default function Home() {
             );
           })}
         </nav>
-        <p className="home-foot">También puedes pulsar sobre cada holograma</p>
+        <p className="home-foot">Pulsa una cámara para entrar</p>
       </main>
     </>
   );

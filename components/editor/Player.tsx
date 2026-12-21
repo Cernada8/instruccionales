@@ -2,12 +2,13 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import type { VideoLink } from "@/lib/types";
-import { embedUrl, formatTime, parseVideo, providerName } from "@/lib/video";
+import { embedUrl, formatTime, parseVideo, providerName, safeUrl } from "@/lib/video";
 import { Close, Expand, Link_, Shrink } from "@/components/ui/icons";
 
 export default function Player({ video, onClose }: { video: VideoLink; onClose: () => void }) {
   const [big, setBig] = useState(false);
   const src = embedUrl(video.url, video.start);
+  const href = safeUrl(video.url);
   const p = parseVideo(video.url);
 
   useEffect(() => {
@@ -30,9 +31,11 @@ export default function Player({ video, onClose }: { video: VideoLink; onClose: 
       <div className="player-bar">
         <h3>{video.label || providerName[p.provider]}</h3>
         {video.start > 0 && <span className="time">desde {formatTime(video.start)}</span>}
-        <a className="btn icon ghost" href={video.url} target="_blank" rel="noreferrer" title="Abrir en su web" aria-label="Abrir el vídeo en su web">
-          <Link_ />
-        </a>
+        {href && (
+          <a className="btn icon ghost" href={href} target="_blank" rel="noopener noreferrer" title="Abrir en su web" aria-label="Abrir el vídeo en su web">
+            <Link_ />
+          </a>
+        )}
         <button className="btn icon ghost" onClick={() => setBig(!big)} aria-label={big ? "Reducir reproductor" : "Ampliar reproductor"}>
           {big ? <Shrink /> : <Expand />}
         </button>
@@ -44,14 +47,23 @@ export default function Player({ video, onClose }: { video: VideoLink; onClose: 
         {src && p.provider === "file" ? (
           <video src={src} controls autoPlay onLoadedMetadata={(e) => (e.currentTarget.currentTime = video.start)} />
         ) : src ? (
-          <iframe src={src} title={video.label || "Vídeo"} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen />
+          <iframe
+            src={src}
+            title={video.label || "Vídeo"}
+            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"
+          />
         ) : (
           <div className="player-fallback">
             <div>
               <p>Este enlace no se puede incrustar.</p>
-              <a className="btn" href={video.url} target="_blank" rel="noreferrer">
-                Abrir en una pestaña nueva
-              </a>
+              {href && (
+                <a className="btn" href={href} target="_blank" rel="noopener noreferrer">
+                  Abrir en una pestaña nueva
+                </a>
+              )}
             </div>
           </div>
         )}
