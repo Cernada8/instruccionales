@@ -45,6 +45,12 @@ npm run dev   # usa .env.local; sin él funciona en modo local (localStorage)
   Solo se aceptan enlaces `http(s)`; los reproductores van en iframes con `sandbox`.
 - Esquema SQL completo en `supabase/schema.sql`.
 
+## Que Supabase no se pause
+
+El plan gratis pausa el proyecto tras 7 días sin actividad. `vercel.json` programa un Cron que cada 5 días
+(días 1, 6, 11, 16, 21, 26 y 31 de cada mes, 07:17 UTC) llama a `/api/keepalive`, que ejecuta `public.ping()`
+(solo devuelve la hora). La ruta está protegida con la variable `CRON_SECRET` de Vercel.
+
 ## Skills de Three.js
 
 `.claude/skills/` incluye las skills de [cloudai-x/threejs-skills](https://github.com/cloudai-x/threejs-skills) (MIT).

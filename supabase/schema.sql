@@ -95,3 +95,10 @@ revoke execute on function public.protect_schema_owner() from public, anon, auth
 drop trigger if exists schemas_protect_owner on public.schemas;
 create trigger schemas_protect_owner before update on public.schemas
   for each row execute function public.protect_schema_owner();
+
+-- ───────── Latido anti-pausa (lo llama /api/keepalive cada 5 días) ─────────
+create or replace function public.ping()
+returns timestamptz language sql stable security invoker set search_path = ''
+as $$ select now() $$;
+revoke execute on function public.ping() from public;
+grant execute on function public.ping() to anon, authenticated;
