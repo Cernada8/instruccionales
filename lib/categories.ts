@@ -44,3 +44,15 @@ export const TAGS: { id: NodeTag; label: string; color: string }[] = [
 ];
 
 export const tagColor = (t: NodeTag) => TAGS.find((x) => x.id === t)?.color ?? "#7fa6bb";
+
+/** Colores de rama: cada hijo directo de la raíz tiene uno y sus descendientes lo heredan. */
+export const BRANCH_COLORS = [
+  "#5fe3d0", // turquesa
+  "#ffb45c", // ámbar
+  "#a99bff", // violeta
+  "#6cc4ff", // azul cielo
+  "#ff8f7a", // coral
+  "#c3ee6a", // lima
+  "#ff86c8", // rosa
+  "#f5dd6b", // amarillo
+];

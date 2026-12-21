@@ -252,8 +252,8 @@ kbd {
   --c: var(--holo);
   position: relative; width: 100%;
   padding: 12px 16px 12px 18px;
-  background: linear-gradient(135deg, rgba(9, 38, 42, 0.98), rgba(4, 20, 24, 0.98));
-  border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--c) 12%, rgba(7, 30, 34, 0.98)), rgba(4, 18, 22, 0.98));
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
   cursor: grab;
@@ -275,7 +275,12 @@ kbd {
   background: transparent; font-family: var(--body); font-weight: 600; font-size: 16.5px; line-height: 1.35; color: var(--ice);
 }
 .is-root .hnode-edit { font-size: 22px; font-weight: 500; font-family: var(--display); }
-.hnode-tag { display: inline-block; font-family: var(--display); font-size: 12px; letter-spacing: 0.06em; color: var(--c); margin-bottom: 4px; }
+.hnode-tag {
+  display: inline-flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 2px 8px 2px 6px;
+  font-family: var(--display); font-size: 12px; letter-spacing: 0.04em; color: var(--t);
+  background: color-mix(in srgb, var(--t) 14%, transparent); border: 1px solid color-mix(in srgb, var(--t) 45%, transparent);
+}
+.hnode-tag::before { content: ""; width: 6px; height: 6px; background: var(--t); box-shadow: 0 0 6px var(--t); }
 .hnode-notes { color: #b9d8d3; font-size: 14px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hnode-videos { display: grid; gap: 4px; margin-top: 8px; }
 .vchip {

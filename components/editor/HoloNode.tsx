@@ -104,7 +104,7 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
   const api = useEditor();
   const { node, depth, childCount, hiddenChildren, accent, side } = data;
   const editing = api.editingId === node.id;
-  const color = node.tag !== "none" ? tagColor(node.tag) : depth === 0 ? accent : tagColor("none");
+  const color = accent;
   const tagLabel = TAGS.find((t) => t.id === node.tag)?.label;
   const shown = node.videos.slice(0, 3);
 
@@ -121,7 +121,11 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
         }}
       >
         <div className="hnode-glow" aria-hidden />
-        {node.tag !== "none" && <span className="hnode-tag">{tagLabel}</span>}
+        {node.tag !== "none" && (
+          <span className="hnode-tag" style={{ ["--t" as string]: tagColor(node.tag) }}>
+            {tagLabel}
+          </span>
+        )}
         {editing ? (
           <EditField id={node.id} initial={node.title} seed={api.seed} />
         ) : (

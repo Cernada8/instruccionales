@@ -12,7 +12,7 @@ import {
 } from "@xyflow/react";
 import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getCategory, tagColor } from "@/lib/categories";
+import { BRANCH_COLORS, getCategory } from "@/lib/categories";
 import { friendlyError, saveSchema } from "@/lib/repo";
 import { childrenMap, descendants, estimateHeight, exportMarkdown, getRoot, layoutTree, newNode, nodeWidth, uid, type Size } from "@/lib/tree";
 import type { Schema, TreeNode, VideoLink } from "@/lib/types";
@@ -70,6 +70,23 @@ function EditorInner({ schema }: { schema: Schema }) {
   const root = getRoot(nodes);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const kids = useMemo(() => childrenMap(nodes), [nodes]);
+
+  // Color de rama: cada hijo directo de la raíz recibe uno fijo y lo heredan sus descendientes
+  const branchColor = useMemo(() => {
+    const m = new Map<string, string>();
+    const r = getRoot(nodes);
+    if (!r) return m;
+    m.set(r.id, "#e6fbf7");
+    (kids.get(r.id) ?? []).forEach((c, i) => {
+      const col = BRANCH_COLORS[i % BRANCH_COLORS.length];
+      const walk = (id: string) => {
+        m.set(id, col);
+        (kids.get(id) ?? []).forEach((k) => walk(k.id));
+      };
+      walk(c.id);
+    });
+    return m;
+  }, [nodes, kids, category.color]);
 
   /* ───────── historia ───────── */
   const update = useCallback((fn: (prev: TreeNode[]) => TreeNode[], coalesce?: string) => {
@@ -140,8 +157,9 @@ function EditorInner({ schema }: { schema: Schema }) {
   const dataFor = (p: (typeof placed)[number]): HoloNodeData => {
     const childCount = kids.get(p.node.id)?.length ?? 0;
     const prev = dataCache.current.get(p.node.id);
-    if (prev && prev.node === p.node && prev.depth === p.depth && prev.childCount === childCount && prev.hiddenChildren === p.hiddenChildren && prev.accent === category.color && prev.side === p.side) return prev;
-    const d = { node: p.node, depth: p.depth, childCount, hiddenChildren: p.hiddenChildren, accent: category.color, side: p.side };
+    const accent = branchColor.get(p.node.id) ?? category.color;
+    if (prev && prev.node === p.node && prev.depth === p.depth && prev.childCount === childCount && prev.hiddenChildren === p.hiddenChildren && prev.accent === accent && prev.side === p.side) return prev;
+    const d = { node: p.node, depth: p.depth, childCount, hiddenChildren: p.hiddenChildren, accent, side: p.side };
     dataCache.current.set(p.node.id, d);
     return d;
   };
@@ -177,9 +195,9 @@ function EditorInner({ schema }: { schema: Schema }) {
           type: "holo",
           sourceHandle: p.side === "left" ? "s-l" : "s-r",
           targetHandle: p.side === "left" ? "t-r" : "t-l",
-          data: { color: p.node.tag !== "none" ? tagColor(p.node.tag) : p.depth === 1 ? category.color : "#3f8fb3", depth: p.depth },
+          data: { color: branchColor.get(p.node.id) ?? category.color, depth: p.depth },
         })),
-    [placed, category.color],
+    [placed, branchColor, category.color],
   );
 
   /* medidas reales del DOM → relayout */
@@ -566,7 +584,7 @@ function EditorInner({ schema }: { schema: Schema }) {
             pannable
             zoomable
             position="bottom-right"
-            nodeColor={(n) => (n.id === selectedId ? category.color : "#2a6e8f")}
+            nodeColor={(n) => (n.id === selectedId ? "#ffffff" : branchColor.get(n.id) ?? "#2a6e8f")}
             maskColor="rgba(2, 10, 18, 0.6)"
             style={{ width: 160, height: 100, marginRight: inspectorOpen && sel ? 430 : 16 }}
           />
