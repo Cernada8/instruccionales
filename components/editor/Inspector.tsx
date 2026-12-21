@@ -1,0 +1,154 @@
+"use client";
+import { useState } from "react";
+import { motion } from "motion/react";
+import { TAGS } from "@/lib/categories";
+import { uid } from "@/lib/tree";
+import type { TreeNode, VideoLink } from "@/lib/types";
+import { formatTime, parseTime, parseVideo, providerName, thumbnail } from "@/lib/video";
+import { Close, Play, Plus, Trash } from "@/components/ui/icons";
+
+interface Props {
+  node: TreeNode;
+  isRoot: boolean;
+  description: string;
+  onDescription: (d: string) => void;
+  onChange: (patch: Partial<TreeNode>, coalesce?: string) => void;
+  onPlay: (v: VideoLink) => void;
+  onDelete: () => void;
+  onClose: () => void;
+}
+
+export default function Inspector({ node, isRoot, description, onDescription, onChange, onPlay, onDelete, onClose }: Props) {
+  const [url, setUrl] = useState("");
+  const [label, setLabel] = useState("");
+  const [time, setTime] = useState("");
+  const parsed = url ? parseVideo(url) : null;
+
+  const addVideo = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!url.trim()) return;
+    const p = parseVideo(url);
+    const v: VideoLink = { id: uid(), url: url.trim(), label: label.trim(), start: time ? parseTime(time) : p.start };
+    onChange({ videos: [...node.videos, v] });
+    setUrl("");
+    setLabel("");
+    setTime("");
+  };
+
+  const patchVideo = (id: string, patch: Partial<VideoLink>) =>
+    onChange({ videos: node.videos.map((v) => (v.id === id ? { ...v, ...patch } : v)) }, `video-${id}`);
+
+  return (
+    <motion.aside
+      className="inspector hud-panel"
+      initial={{ opacity: 0, x: 40 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: 40 }}
+      transition={{ type: "spring", stiffness: 300, damping: 30 }}
+      aria-label="Detalles del nodo"
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <header>
+        <h2>{isRoot ? "Esquema" : "Nodo"}</h2>
+        {!isRoot && (
+          <button className="btn icon ghost danger" onClick={onDelete} aria-label="Eliminar nodo y su rama" title="Eliminar nodo (Supr)">
+            <Trash />
+          </button>
+        )}
+        <button className="btn icon ghost" onClick={onClose} aria-label="Cerrar panel">
+          <Close />
+        </button>
+      </header>
+      <div className="inspector-scroll">
+        <label className="field">
+          <span>{isRoot ? "Nombre del instruccional" : "Título"}</span>
+          <input className="input" value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
+        </label>
+
+        {isRoot ? (
+          <label className="field">
+            <span>Descripción (instructor, volumen…)</span>
+            <input className="input" value={description} onChange={(e) => onDescription(e.target.value)} placeholder="Ej. Lachlan Giles · Half Guard Anthology" />
+          </label>
+        ) : (
+          <div className="field">
+            <span>Tipo</span>
+            <div className="tag-row" role="group" aria-label="Tipo de nodo">
+              {TAGS.map((t) => (
+                <button key={t.id} className="tag-btn" style={{ ["--c" as string]: t.color }} aria-pressed={node.tag === t.id} onClick={() => onChange({ tag: t.id })}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <label className="field">
+          <span>Notas</span>
+          <textarea
+            className="textarea"
+            value={node.notes}
+            placeholder="Detalles, grips, posición de la cadera…"
+            onChange={(e) => onChange({ notes: e.target.value }, `notes-${node.id}`)}
+          />
+        </label>
+
+        <div className="field">
+          <span>Vídeos</span>
+          <div style={{ display: "grid", gap: 8 }}>
+            {node.videos.map((v) => {
+              const thumb = thumbnail(v.url);
+              const p = parseVideo(v.url);
+              return (
+                <div key={v.id} className="vcard">
+                  <button className="vcard-thumb" style={thumb ? { backgroundImage: `url(${thumb})` } : undefined} onClick={() => onPlay(v)} aria-label={`Reproducir ${v.label || "vídeo"}`}>
+                    <Play />
+                    <span className="vcard-provider">{providerName[p.provider]}</span>
+                  </button>
+                  <div className="vcard-info">
+                    <input value={v.label} placeholder="Nombre del clip" aria-label="Nombre del clip" onChange={(e) => patchVideo(v.id, { label: e.target.value })} />
+                    <label className="vcard-time">
+                      Minuto
+                      <input
+                        defaultValue={formatTime(v.start)}
+                        aria-label="Minuto de inicio"
+                        onBlur={(e) => patchVideo(v.id, { start: parseTime(e.target.value) })}
+                        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                      />
+                    </label>
+                  </div>
+                  <button className="btn icon ghost danger" aria-label="Quitar vídeo" onClick={() => onChange({ videos: node.videos.filter((x) => x.id !== v.id) })}>
+                    <Trash />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <form className="video-form" onSubmit={addVideo}>
+            <input className="input" type="url" placeholder="Pega el enlace (YouTube, Bilibili, Vimeo…)" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Enlace del vídeo" />
+            <div className="row">
+              <input className="input" placeholder="Nombre del clip" value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Nombre del clip" />
+              <input
+                className="input"
+                placeholder={parsed?.start ? formatTime(parsed.start) : "mm:ss"}
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                aria-label="Minuto de inicio"
+              />
+            </div>
+            {parsed && (
+              <span style={{ fontSize: 13, color: "var(--mist)" }}>
+                {providerName[parsed.provider]}
+                {parsed.page && parsed.page > 1 ? ` · parte ${parsed.page}` : ""}
+                {parsed.start ? ` · empieza en ${formatTime(parsed.start)}` : ""}
+              </span>
+            )}
+            <button className="btn" disabled={!url.trim()}>
+              <Plus /> Añadir vídeo
+            </button>
+          </form>
+        </div>
+      </div>
+    </motion.aside>
+  );
+}
