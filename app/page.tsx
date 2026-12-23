@@ -7,6 +7,7 @@ import TopBar from "@/components/ui/TopBar";
 import { CATEGORIES } from "@/lib/categories";
 import { useHud } from "@/lib/hud-store";
 import { activeSchemas, createSchema, useLibrary } from "@/lib/library";
+import { labStats } from "@/lib/lab-stats";
 import { friendlyError } from "@/lib/repo";
 import { SAMPLE } from "@/lib/sample";
 import { buildSession } from "@/lib/study";
@@ -19,6 +20,7 @@ export default function Home() {
   const { hover, setHover, setScene, setEnter } = useHud();
   const { schemas, reviews, ready } = useLibrary();
   const list = useMemo(() => activeSchemas({ schemas }), [schemas]);
+  const stats = useMemo(() => labStats(list, reviews), [list, reviews]);
   const session = useMemo(() => buildSession(list, reviews), [list, reviews]);
   const count = (id: CategoryId) => list.filter((s) => s.category === id).length;
   const due = session.due.length, fresh = session.fresh.length;
@@ -60,13 +62,11 @@ export default function Home() {
     <>
       <TopBar />
       <main className="home">
-        <div className="home-head">
-          <h1 className="home-title">LABORATORIO</h1>
-        </div>
+        <h1 className="sr-only">Laboratorio</h1>
         <div />
         <nav className="portals" aria-label="Categorías">
           {CATEGORIES.map((c) => {
-            const n = ready ? count(c.id) : undefined;
+            const n = ready ? count(c.id) : undefined, s = stats.byCategory[c.id];
             return (
               <button
                 key={c.id}
@@ -80,10 +80,12 @@ export default function Home() {
               >
                 <span className="portal-name">{c.name}</span>
                 <span className="portal-blurb">{c.blurb}</span>
-                <span className="portal-bar" aria-hidden />
+                <span className="portal-bar" aria-hidden>
+                  <i style={{ width: `${s.total ? (s.known / s.total) * 100 : 0}%` }} />
+                </span>
                 <span className="portal-meta">
                   <span>{n === undefined ? "—" : n === 1 ? "1 esquema" : `${n} esquemas`}</span>
-                  <span aria-hidden>Entrar</span>
+                  {s.total > 0 && <span>{s.known} de {s.total} afianzadas</span>}
                 </span>
               </button>
             );

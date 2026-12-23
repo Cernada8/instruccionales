@@ -8,6 +8,8 @@ interface HudState {
   mode: SceneMode;
   focus: CategoryId | null;
   hover: CategoryId | null;
+  /** esquema señalado en la lista: su vial se ilumina en la peana */
+  vial: number | null;
   /** true mientras la cámara vuela hacia un portal */
   warping: boolean;
   setScene: (mode: SceneMode, focus?: CategoryId | null) => void;
@@ -22,8 +24,9 @@ export const useHud = create<HudState>((set) => ({
   mode: "home",
   focus: null,
   hover: null,
+  vial: null,
   warping: false,
-  setScene: (mode, focus = null) => set({ mode, focus, warping: false }),
+  setScene: (mode, focus = null) => set({ mode, focus, warping: false, vial: null }),
   setHover: (hover) => set({ hover }),
   setWarping: (warping) => set({ warping }),
   enter: null,

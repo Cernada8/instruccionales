@@ -2,6 +2,7 @@
 // los guarda la app en IndexedDB, y nada de Supabase pasa por aquí.
 const PAGES = "paginas-v2";
 const FILES = "archivos-v1";
+const LAB = "laboratorio-v1";
 const MAX_FILES = 160;
 const SHELL = "/abrir";
 const WARM = ["/", "/repaso", "/cuenta", "/guardia", "/pasajes", "/derribos", SHELL];
@@ -31,7 +32,7 @@ self.addEventListener("message", (e) => e.data === "warm" && e.waitUntil(warm())
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(
-    caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== PAGES && k !== FILES).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
+    caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== PAGES && k !== FILES && k !== LAB).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
   );
 });
 
@@ -53,6 +54,20 @@ self.addEventListener("fetch", (e) => {
         if (hit) return hit;
         const res = await fetch(r);
         if (res.ok) e.waitUntil(c.put(r, res.clone()).then(() => trim(c)));
+        return res;
+      }),
+    );
+    return;
+  }
+
+  // los modelos 3D llevan la versión en el nombre
+  if (url.pathname.startsWith("/lab/")) {
+    e.respondWith(
+      caches.open(LAB).then(async (c) => {
+        const hit = await c.match(r);
+        if (hit) return hit;
+        const res = await fetch(r);
+        if (res.ok) e.waitUntil(c.put(r, res.clone()));
         return res;
       }),
     );

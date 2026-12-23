@@ -141,12 +141,6 @@ button, input, textarea, select { font: inherit; color: inherit; }
   display: grid; grid-template-rows: auto 1fr auto;
   padding: 92px 28px 36px;
 }
-.home-head { text-align: center; pointer-events: none; }
-.home-title {
-  font-family: var(--display); font-weight: 300; font-size: clamp(34px, 5vw, 64px);
-  letter-spacing: 0.42em; margin: 0; padding-left: 0.42em; line-height: 1.05;
-  text-shadow: 0 0 24px rgba(95, 227, 208, 0.55);
-}
 .portals {
   align-self: end;
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px;
@@ -169,12 +163,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .portal-blurb { color: var(--mist); font-size: 15px; }
 .portal-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-family: var(--display); font-size: 13px; color: var(--c); }
 .portal-bar { height: 2px; background: color-mix(in srgb, var(--c) 25%, transparent); position: relative; overflow: hidden; margin-top: 4px; }
-.portal-bar::after {
-  content: ""; position: absolute; inset: 0; width: 30%;
-  background: linear-gradient(90deg, transparent, var(--c), transparent);
-  transform: translateX(-100%); transition: transform 0.9s var(--ease);
-}
-.portal:hover .portal-bar::after, .portal.is-hot .portal-bar::after { transform: translateX(340%); }
+.portal-bar i { position: absolute; inset: 0 auto 0 0; background: var(--c); transition: width 0.6s var(--ease); }
 .home-foot { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 22px; min-height: 62px; }
 .today {
   pointer-events: auto; display: flex; align-items: center; gap: 14px; padding: 10px 18px 10px 14px; min-height: 62px;
@@ -192,6 +181,11 @@ button, input, textarea, select { font: inherit; color: inherit; }
   padding: 92px 28px 28px;
   overflow-y: auto;
   pointer-events: none;
+}
+/* la escena se oscurece por detrás del texto, no por delante de la cápsula */
+.cat-page::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg, rgba(2, 12, 16, 0.86) 0, rgba(2, 12, 16, 0.74) 34%, rgba(2, 12, 16, 0) 58%);
 }
 .cat-col { pointer-events: auto; width: min(640px, 100%); }
 .cat-title { font-family: var(--display); font-size: clamp(40px, 6vw, 72px); font-weight: 300; letter-spacing: 0.18em; margin: 0; line-height: 1; color: var(--ice); text-shadow: 0 0 30px color-mix(in srgb, var(--accent) 60%, transparent); }
@@ -404,10 +398,11 @@ kbd {
 
 @media (max-width: 860px) {
   .portals { grid-template-columns: 1fr; gap: 12px; }
-  .portal { padding: 14px 18px; }
+  .portal { padding: 11px 16px; gap: 2px; background: rgba(4, 20, 32, 0.72); }
+  .portal-blurb { display: none; }
+  .portal-meta { margin-top: 4px; }
   .portal-name { font-size: 22px; }
   .home { padding-top: calc(80px + env(safe-area-inset-top)); }
-    .home-title { letter-spacing: 0.2em; padding-left: 0.2em; font-size: 32px; }
   .kbd-hint { display: none; }
   .tool-dock { bottom: calc(12px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); overflow-x: auto; }
   .topbar { padding: calc(14px + env(safe-area-inset-top)) 16px 14px; gap: 10px; }
@@ -627,7 +622,8 @@ span.ocaret { cursor: default; }
   .only-wide, .editor-root .react-flow__minimap, .editor-root .react-flow__controls { display: none; }
   .tool-dock { justify-content: center; gap: 3px; padding: 8px; }
   .tool-dock .divider { display: none; }
-  .cat-page { background: rgba(2, 12, 16, 0.76); padding-top: calc(92px + env(safe-area-inset-top)); }
+  .cat-page::before { background: linear-gradient(rgba(2, 12, 16, 0.5), rgba(2, 12, 16, 0.78) 40%); }
+  .cat-page { padding-top: calc(92px + env(safe-area-inset-top)); }
   .cat-actions .btn { padding: 0 14px; }
   .cat-title { letter-spacing: 0.08em; }
   .study-btn span { display: none; }
@@ -647,7 +643,6 @@ span.ocaret { cursor: default; }
 }
 
 .tool-dock.hud-panel { background: #061d21; }
-@media (max-width: 860px) { .home h1 { text-shadow: 0 0 14px #020c10, 0 0 30px #020c10; } }
 
 /* soltar entre dos nodos: una línea enseña el hueco */
 .drop-before::before, .drop-after::before { content: ""; position: absolute; left: -6px; right: -6px; height: 6px; background: var(--ice); box-shadow: 0 0 14px var(--ice); z-index: 5; }

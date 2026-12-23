@@ -15,21 +15,21 @@ export const CATEGORIES: Category[] = [
     name: "Guardia",
     blurb: "Barridos, sumisiones y retenciones desde abajo",
     color: "#4ff0b8",
-    position: [-3.5, 0, 0],
+    position: [-3.95, 0, 0],
   },
   {
     id: "pasajes",
     name: "Pasajes",
     blurb: "Romper la guardia y llegar al control",
     color: "#6cc4ff",
-    position: [0, 0.3, -0.7],
+    position: [0, 0, -0.9],
   },
   {
     id: "derribos",
     name: "Derribos",
     blurb: "Entradas, proyecciones y defensas de pie",
     color: "#ffbe5c",
-    position: [3.5, 0, 0],
+    position: [3.95, 0, 0],
   },
 ];
 

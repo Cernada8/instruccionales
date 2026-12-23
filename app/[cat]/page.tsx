@@ -103,8 +103,8 @@ export default function CategoryPage() {
           )}
 
           <ul className="schema-list">
-            {filtered.map(({ s, videos, cards, known }) => (
-              <li key={s.id} className="schema-card hud-panel" onClick={() => router.push(`/${category.id}/${s.id}`)}>
+            {filtered.map(({ s, videos, cards, known }, i) => (
+              <li key={s.id} className="schema-card hud-panel" onMouseEnter={() => useHud.setState({ vial: i })} onMouseLeave={() => useHud.setState({ vial: null })} onClick={() => router.push(`/${category.id}/${s.id}`)}>
                 <h3>
                   <Link href={`/${category.id}/${s.id}`} onClick={(e) => e.stopPropagation()}>
                     {s.title}
