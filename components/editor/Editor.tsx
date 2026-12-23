@@ -352,18 +352,26 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     },
     [rf],
   );
+  // por si el navegador no llegara a medir los nodos, el mapa se enseña igualmente
+  useEffect(() => {
+    const t = setTimeout(() => mainRef.current && (mainRef.current.dataset.framed = "1"), 2500);
+    return () => clearTimeout(t);
+  }, [view]);
   const wanted = useRef(focus);
   useEffect(() => {
     if (view !== "map") {
       firstFit.current = false;
+      delete mainRef.current?.dataset.framed;
       return;
     }
     if (firstFit.current || measureTick === 0) return;
     const t = setTimeout(() => {
       firstFit.current = true;
+      // el mapa aparece ya encuadrado: nunca se ve descolocado y luego deslizarse
+      requestAnimationFrame(() => mainRef.current && (mainRef.current.dataset.framed = "1"));
       const target = wanted.current ?? selectedRef.current;
       wanted.current = null;
-      if (target && placedRef.current.some((p) => p.node.id === target)) return centerOn(target, 0.9);
+      if (target && placedRef.current.some((p) => p.node.id === target)) return centerOn(target, 0.9, 0);
       // vuelve a donde lo dejaste, si desde ahí se ve algo
       try {
         const v = JSON.parse(localStorage.getItem(frameKey(schema.id)) ?? "null") as { x: number; y: number; zoom: number } | null;
@@ -383,13 +391,13 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       }
       const W = window.innerWidth, H = window.innerHeight - 160;
       const fit = Math.min(W / (maxX - minX + 160), H / (maxY - minY + 80));
-      if (fit >= 0.8) return void rf.fitView({ padding: 0.2, maxZoom: 1.05, duration: ms(500) });
+      if (fit >= 0.8) return void rf.fitView({ padding: 0.2, maxZoom: 1.05 });
       // Mapa grande: que se vean al menos todas las ramas principales, sin alejar hasta que no se lea
       const r = placedRef.current.find((p) => p.depth === 0);
       const tops = placedRef.current.filter((p) => p.depth <= 1);
       const spanY = 2 * Math.max(200, ...tops.map((p) => Math.abs(p.y - (r?.y ?? 0)) + 60));
       const z = Math.min(0.95, Math.max(0.8, Math.min(H / spanY, W / 1100)));
-      if (r) void rf.setViewport({ x: W / 2 - (r.x + 140) * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z }, { duration: ms(500) });
+      if (r) void rf.setViewport({ x: W / 2 - (r.x + 140) * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z });
     }, 60);
     return () => clearTimeout(t);
   }, [measureTick, rf, view, centerOn, schema.id]);

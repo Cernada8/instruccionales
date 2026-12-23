@@ -679,3 +679,6 @@ button.today { text-align: left; color: inherit; cursor: pointer; font: inherit;
   .hud-panel { clip-path: none; border-radius: var(--cut) 0; corner-shape: bevel; }
   .player-tools .btn { border-radius: 0; }
 }
+
+.editor-root.is-map .react-flow__viewport { transition: opacity 0.18s; }
+.editor-root.is-map:not([data-framed]) .react-flow__viewport { opacity: 0; }
