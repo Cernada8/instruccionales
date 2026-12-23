@@ -8,12 +8,14 @@ const display = Chakra_Petch({ subsets: ["latin"], weight: ["300", "400", "500",
 const body = Barlow({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body" });
 
 export const metadata: Metadata = {
-  title: "Laboratorio · Esquemas de BJJ",
+  title: "Laboratorio",
+  applicationName: "Laboratorio",
+  appleWebApp: { capable: true, title: "Laboratorio", statusBarStyle: "black-translucent" },
   description: "Tus instruccionales de jiu-jitsu en esquemas: guardia, pasajes y derribos.",
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { themeColor: "#020c10", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#020c10", width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

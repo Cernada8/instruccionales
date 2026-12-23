@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { TAGS } from "@/lib/categories";
 import { uid } from "@/lib/tree";
@@ -16,9 +16,16 @@ interface Props {
   onPlay: (v: VideoLink) => void;
   onDelete: () => void;
   onClose: () => void;
+  onConnect: () => void;
+  /** id del nodo recién creado desde la lista: el cursor va directo al título */
+  focusTitle: string | null;
 }
 
-export default function Inspector({ node, isRoot, description, onDescription, onChange, onPlay, onDelete, onClose }: Props) {
+export default function Inspector({ node, isRoot, description, onDescription, onChange, onPlay, onDelete, onClose, onConnect, focusTitle }: Props) {
+  const titleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusTitle === node.id) titleRef.current?.focus();
+  }, [focusTitle, node.id]);
   const [url, setUrl] = useState("");
   const [label, setLabel] = useState("");
   const [time, setTime] = useState("");
@@ -72,13 +79,13 @@ export default function Inspector({ node, isRoot, description, onDescription, on
       <div className="inspector-scroll">
         <label className="field">
           <span>{isRoot ? "Nombre del instruccional" : "Título"}</span>
-          <input className="input" maxLength={300} value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
+          <input ref={titleRef} className="input" maxLength={300} value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
         </label>
 
         {isRoot ? (
           <label className="field">
             <span>Descripción (instructor, volumen…)</span>
-            <input className="input" value={description} onChange={(e) => onDescription(e.target.value)} placeholder="Ej. Lachlan Giles · Half Guard Anthology" />
+            <input className="input" value={description} onChange={(e) => onDescription(e.target.value)} maxLength={2000} placeholder="Ej. Lachlan Giles, Half Guard Anthology" />
           </label>
         ) : (
           <div className="field">
@@ -121,11 +128,17 @@ export default function Inspector({ node, isRoot, description, onDescription, on
                     <label className="vcard-time">
                       Minuto
                       <input
+                        key={v.start}
                         defaultValue={formatTime(v.start)}
                         aria-label="Minuto de inicio"
-                        onBlur={(e) => patchVideo(v.id, { start: parseTime(e.target.value) })}
+                        onBlur={(e) => parseTime(e.target.value) !== v.start && patchVideo(v.id, { start: parseTime(e.target.value) })}
                         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                       />
+                      {v.end && (
+                        <button type="button" className="clip-end" onClick={() => patchVideo(v.id, { end: undefined })} title="Quitar el final del clip">
+                          hasta {formatTime(v.end)} ✕
+                        </button>
+                      )}
                     </label>
                   </div>
                   <button className="btn icon ghost danger" aria-label="Quitar vídeo" onClick={() => onChange({ videos: node.videos.filter((x) => x.id !== v.id) })}>
@@ -150,8 +163,8 @@ export default function Inspector({ node, isRoot, description, onDescription, on
             {parsed && (
               <span style={{ fontSize: 13, color: "var(--mist)" }}>
                 {providerName[parsed.provider]}
-                {parsed.page && parsed.page > 1 ? ` · parte ${parsed.page}` : ""}
-                {parsed.start ? ` · empieza en ${formatTime(parsed.start)}` : ""}
+                {parsed.page && parsed.page > 1 ? `, parte ${parsed.page}` : ""}
+                {parsed.start ? `, empieza en ${formatTime(parsed.start)}` : ""}
               </span>
             )}
             {urlError && <span className="err" role="alert">{urlError}</span>}
@@ -159,6 +172,25 @@ export default function Inspector({ node, isRoot, description, onDescription, on
               <Plus /> Añadir vídeo
             </button>
           </form>
+        </div>
+
+        <div className="field">
+          <span>Conecta con</span>
+          {node.links?.map((l) => (
+            <div key={l.schemaId + l.nodeId} className="link-row">
+              <span>{l.title}</span>
+              <button
+                className="btn icon ghost danger"
+                aria-label={`Quitar la conexión con ${l.title}`}
+                onClick={() => onChange({ links: node.links!.filter((x) => x !== l) })}
+              >
+                <Close />
+              </button>
+            </div>
+          ))}
+          <button className="btn ghost" onClick={onConnect} disabled={(node.links?.length ?? 0) >= 20}>
+            <Plus /> Conectar con otra técnica
+          </button>
         </div>
       </div>
     </motion.aside>

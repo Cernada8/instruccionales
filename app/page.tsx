@@ -1,20 +1,25 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo } from "react";
 import TopBar from "@/components/ui/TopBar";
 import { CATEGORIES } from "@/lib/categories";
 import { useHud } from "@/lib/hud-store";
-import { countByCategory } from "@/lib/repo";
+import { activeSchemas, useLibrary } from "@/lib/library";
+import { buildSession } from "@/lib/study";
 import type { CategoryId } from "@/lib/types";
 
 export default function Home() {
   const router = useRouter();
   const { hover, setHover, setScene, setEnter } = useHud();
-  const [counts, setCounts] = useState<Record<CategoryId, number> | null>(null);
+  const { schemas, reviews, ready } = useLibrary();
+  const list = useMemo(() => activeSchemas({ schemas }), [schemas]);
+  const session = useMemo(() => buildSession(list, reviews), [list, reviews]);
+  const count = (id: CategoryId) => list.filter((s) => s.category === id).length;
+  const due = session.due.length, fresh = session.fresh.length;
 
   useEffect(() => {
     setScene("home");
-    countByCategory().then(setCounts).catch(() => setCounts(null));
     CATEGORIES.forEach((c) => router.prefetch(`/${c.id}`));
   }, [setScene, router]);
 
@@ -44,7 +49,7 @@ export default function Home() {
         <div />
         <nav className="portals" aria-label="Categorías">
           {CATEGORIES.map((c) => {
-            const n = counts?.[c.id];
+            const n = ready ? count(c.id) : undefined;
             return (
               <button
                 key={c.id}
@@ -67,7 +72,25 @@ export default function Home() {
             );
           })}
         </nav>
-        <p className="home-foot">Pulsa una cámara para entrar</p>
+        <div className="home-foot">
+          {due + fresh > 0 && (
+            <Link className="today" href="/repaso">
+              <b>{due + fresh}</b>
+              <span>
+                <strong>Repasar hoy</strong>
+                <small>{[due && (due === 1 ? "1 técnica pendiente" : `${due} técnicas pendientes`), fresh && (fresh === 1 ? "1 nueva" : `${fresh} nuevas`)].filter(Boolean).join(" y ")}</small>
+              </span>
+            </Link>
+          )}
+          {list[0] && (
+            <Link className="today is-quiet" href={`/${list[0].category}/${list[0].id}`}>
+              <span>
+                <strong>{list[0].title}</strong>
+                <small>Seguir donde lo dejaste</small>
+              </span>
+            </Link>
+          )}
+        </div>
       </main>
     </>
   );

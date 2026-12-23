@@ -14,6 +14,16 @@ En cada categoría → **Importar .xmind** (admite varios archivos a la vez, y t
 - Cada tema es un nodo; los temas llamados "VIDEO" con enlace se pegan como vídeo a su técnica.
 - Los temas escritos como lista ("- paso") se convierten en "Opción N" con los pasos numerados.
 
+## Qué más hace
+
+- **Repasar**: te pregunta cada técnica paso a paso y la vuelve a sacar justo antes de que se te olvide (1, 3, 7, 16, 35, 80 y 180 días).
+- **Buscar** (`Ctrl/Cmd+K`): en títulos, notas y vídeos de todos los esquemas.
+- **Conecta con**: enlaza una técnica con la que sigue, aunque esté en otro esquema.
+- **Compartir**: enlace de solo lectura; quien lo abra puede copiárselo a su laboratorio.
+- **Versiones anteriores**, **papelera** de 30 días y **copia de seguridad** en un archivo (en Tu cuenta).
+- **Sin conexión**: se abre y se edita lo que ya estaba en el dispositivo; los cambios se suben al volver internet.
+- Se puede instalar como app desde el menú del navegador.
+
 ## Editor
 
 | Acción | Cómo |
@@ -26,16 +36,21 @@ En cada categoría → **Importar .xmind** (admite varios archivos a la vez, y t
 | Borrar rama | `Supr` |
 | Deshacer / rehacer | `Ctrl/Cmd+Z` · `Ctrl/Cmd+Shift+Z` |
 | Mover nodos | arrastrar sobre otro (cambia de padre) o arriba/abajo (reordena) |
+| Subir o bajar un nodo | `Alt+↑` / `Alt+↓` |
+| Copiar, cortar, pegar, duplicar ramas | `Ctrl/Cmd+C`, `X`, `V`, `D` |
 | Ayuda | `?` |
 
-Vídeos: YouTube, Bilibili (incluida la parte `?p=`), Vimeo y .mp4, con minuto de inicio.
+Vídeos: YouTube, Bilibili (incluida la parte `?p=`), Vimeo y .mp4, con minuto de inicio y de fin (se repite en bucle). En YouTube, además, cámara lenta y crear un nodo en el momento exacto.
 
 ## Desarrollo
 
 ```bash
 npm install
 npm run dev   # usa .env.local; sin él funciona en modo local (localStorage)
+npm test      # con TEST_DATABASE_URL=postgres://… (base vacía) prueba también el SQL y los permisos
 ```
+
+Base de datos nueva: ejecuta `supabase/schema.sql` y después `supabase/migrations/002_v2.sql`.
 
 ## Seguridad
 
@@ -43,7 +58,9 @@ npm run dev   # usa .env.local; sin él funciona en modo local (localStorage)
   dueño inmutable, funciones sin `EXECUTE` público. Contraseñas: mínimo 8 con letras y números; confirmación por email.
 - Web: CSP estricta, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS.
   Solo se aceptan enlaces `http(s)`; los reproductores van en iframes con `sandbox`.
-- Esquema SQL completo en `supabase/schema.sql`.
+- `get_shared_schema` es la única puerta sin sesión: exige el identificador secreto del enlace y no devuelve quién es el dueño.
+- `delete_my_account` solo puede borrar la cuenta de quien la llama.
+- Esquema SQL en `supabase/schema.sql` y `supabase/migrations/`.
 
 ## Que Supabase no se pause
 

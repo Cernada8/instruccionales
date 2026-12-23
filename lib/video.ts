@@ -86,7 +86,7 @@ export function embedUrl(url: string, startOverride?: number): string | null {
   const start = Math.max(0, Math.min(86400 * 2, Math.floor(startOverride ?? p.start) || 0));
   switch (p.provider) {
     case "youtube":
-      return `https://www.youtube-nocookie.com/embed/${p.id}?autoplay=1&rel=0&modestbranding=1&start=${start}`;
+      return `https://www.youtube-nocookie.com/embed/${p.id}?autoplay=1&rel=0&playsinline=1&enablejsapi=1&start=${start}`;
     case "bilibili":
       return `https://player.bilibili.com/player.html?bvid=${p.id}&p=${p.page ?? 1}&t=${start}&autoplay=1&high_quality=1&danmaku=0`;
     case "vimeo":
@@ -111,3 +111,17 @@ export const providerName: Record<VideoProvider, string> = {
   file: "Vídeo",
   link: "Enlace",
 };
+
+/** Enlace a la web original que ya lleva el minuto (para exportar y abrir fuera). */
+export function urlAt(url: string, start: number): string {
+  const p = parseVideo(url);
+  const safe = safeUrl(url) ?? url;
+  if (!start || p.provider === "link" || p.provider === "file") return safe;
+  const u = new URL(safe);
+  if (p.provider === "vimeo") u.hash = `t=${start}s`;
+  else {
+    u.searchParams.delete("start");
+    u.searchParams.set("t", String(start));
+  }
+  return u.toString();
+}

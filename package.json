@@ -1,12 +1,13 @@
 {
   "name": "laboratorio",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.0",
@@ -25,10 +26,13 @@
   },
   "devDependencies": {
     "@types/node": "^22",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.180.0",
-    "typescript": "^5.9.0"
+    "pg": "^8.23.1",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "postcss": "^8.5.35"

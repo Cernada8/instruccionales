@@ -3,7 +3,8 @@
 const isDev = process.env.NODE_ENV !== "production";
 const supabase = (() => {
   try {
-    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "").host;
+    const u = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "");
+    return `${u.origin} ${u.origin.replace(/^http/, "ws")}`;
   } catch {
     return "";
   }
@@ -16,7 +17,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://i.ytimg.com",
   "font-src 'self' data:",
-  `connect-src 'self'${supabase ? ` https://${supabase} wss://${supabase}` : ""}${isDev ? " ws:" : ""}`,
+  `connect-src 'self'${supabase ? ` ${supabase}` : ""}${isDev ? " ws:" : ""}`,
   "frame-src https://www.youtube-nocookie.com https://player.bilibili.com https://player.vimeo.com",
   "media-src 'self' https: blob:",
   "worker-src 'self' blob:",
@@ -24,7 +25,7 @@ const csp = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  "upgrade-insecure-requests",
+  ...(supabase.startsWith("http:") ? [] : ["upgrade-insecure-requests"]),
 ].join("; ");
 
 const securityHeaders = [
@@ -42,7 +43,12 @@ const nextConfig = {
   poweredByHeader: false,
   transpilePackages: ["three"],
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
+      // el enlace secreto no debe viajar a YouTube ni a ninguna otra web
+      { source: "/s/:token", headers: [{ key: "Referrer-Policy", value: "strict-origin" }] },
+    ];
   },
 };
 

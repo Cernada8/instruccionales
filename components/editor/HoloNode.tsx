@@ -1,12 +1,9 @@
 "use client";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { tagColor, TAGS } from "@/lib/categories";
-import { isStepList, stepsOf } from "@/lib/tree";
 import type { TreeNode } from "@/lib/types";
-import { formatTime, thumbnail } from "@/lib/video";
-import { Play } from "@/components/ui/icons";
 import { useEditor } from "./context";
+import { Mastery, NodeBody, Tag } from "./NodeBody";
 
 export type HoloNodeData = {
   node: TreeNode;
@@ -15,6 +12,11 @@ export type HoloNodeData = {
   hiddenChildren: number;
   accent: string;
   side: "root" | "right" | "left";
+  mastery: number;
+  /** texto con el que empieza la edición; undefined si no se está editando */
+  seed?: string | null;
+  drop: boolean;
+  readOnly: boolean;
 };
 export type HoloFlowNode = Node<HoloNodeData, "holo">;
 
@@ -52,7 +54,7 @@ function EditField({ id, initial, seed }: { id: string; initial: string; seed: s
     };
     tryFocus();
     return () => cancelAnimationFrame(raf);
-  }, [seed]);
+  }, [seed, api]);
 
   const finish = (after: "none" | "child" | "sibling") => {
     if (done.current) return;
@@ -87,75 +89,33 @@ function EditField({ id, initial, seed }: { id: string; initial: string; seed: s
   );
 }
 
-function Steps({ text }: { text: string }) {
-  const steps = stepsOf(text);
-  const shown = steps.slice(0, 12);
-  return (
-    <ol className="hnode-steps">
-      {shown.map((s, i) => (
-        <li key={i}>{s}</li>
-      ))}
-      {steps.length > shown.length && <li className="more">+{steps.length - shown.length} pasos más</li>}
-    </ol>
-  );
-}
-
 function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
   const api = useEditor();
-  const { node, depth, childCount, hiddenChildren, accent, side } = data;
-  const editing = api.editingId === node.id;
-  const color = accent;
-  const tagLabel = TAGS.find((t) => t.id === node.tag)?.label;
-  const shown = node.videos.slice(0, 3);
+  const { node, depth, childCount, hiddenChildren, accent, side, mastery, seed, drop, readOnly } = data;
+  const editing = seed !== undefined;
 
   return (
     <div className={`node-shell side-${side}`}>
       <Handle id="t-l" type="target" position={Position.Left} isConnectable={false} />
       <Handle id="t-r" type="target" position={Position.Right} isConnectable={false} />
       <div
-        className={`hnode ${depth === 0 ? "is-root" : ""} ${selected ? "is-selected" : ""} ${api.dropId === node.id ? "is-drop" : ""}`}
-        style={{ ["--c" as string]: color }}
+        className={`hnode ${depth === 0 ? "is-root" : ""} ${selected ? "is-selected" : ""} ${drop ? "is-drop" : ""}`}
+        style={{ ["--c" as string]: accent }}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          api.startEdit(node.id);
+          if (!readOnly) api.startEdit(node.id);
         }}
       >
         <div className="hnode-glow" aria-hidden />
-        {node.tag !== "none" && (
-          <span className="hnode-tag" style={{ ["--t" as string]: tagColor(node.tag) }}>
-            {tagLabel}
-          </span>
-        )}
+        <Mastery level={mastery} />
+        <Tag tag={node.tag} />
         {editing ? (
-          <EditField id={node.id} initial={node.title} seed={api.seed} />
+          <EditField id={node.id} initial={node.title} seed={seed} />
         ) : (
-          <div className={`hnode-title ${node.title ? "" : "placeholder"}`}>{node.title || "Sin título"}</div>
-        )}
-        {node.notes && !editing && (isStepList(node.notes) ? <Steps text={node.notes} /> : <div className="hnode-notes">{node.notes.split("\n")[0]}</div>)}
-        {shown.length > 0 && (
-          <div className="hnode-videos">
-            {shown.map((v) => {
-              const thumb = thumbnail(v.url);
-              return (
-                <button
-                  key={v.id}
-                  className="vchip nodrag"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    api.play(v);
-                  }}
-                  title={`Ver ${v.label || "vídeo"}${v.start ? ` desde ${formatTime(v.start)}` : ""}`}
-                >
-                  <span className="vchip-thumb" style={thumb ? { backgroundImage: `url(${thumb})` } : undefined}>
-                    <Play />
-                  </span>
-                  <span className="vchip-label">{v.label || "Vídeo"}</span>
-                  {v.start > 0 && <span className="vchip-time">{formatTime(v.start)}</span>}
-                </button>
-              );
-            })}
-            {node.videos.length > 3 && <span className="more-videos">+{node.videos.length - 3} vídeos más</span>}
-          </div>
+          <>
+            <div className={`hnode-title ${node.title ? "" : "placeholder"}`}>{node.title || "Sin título"}</div>
+            <NodeBody node={node} />
+          </>
         )}
       </div>
       <div className="node-tools nodrag">
@@ -172,7 +132,7 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
             {node.collapsed ? hiddenChildren : "–"}
           </button>
         )}
-        <button
+        {!readOnly && <button
           className="add-child"
           aria-label="Añadir nodo hijo"
           title="Añadir hijo (Tab)"
@@ -182,9 +142,9 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
           }}
         >
           +
-        </button>
+        </button>}
       </div>
-      {depth > 0 && (
+      {depth > 0 && !readOnly && (
         <button
           className="add-sibling nodrag"
           aria-label="Añadir nodo debajo"

@@ -1,29 +1,17 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { isCloud, supabase } from "@/lib/repo";
-
-function Account() {
-  const [email, setEmail] = useState<string | null>(null);
-  useEffect(() => {
-    supabase().auth.getUser().then(({ data }) => setEmail(data.user?.email ?? null));
-  }, []);
-  return (
-    <>
-      {email && <span className="account-email" title={email}>{email}</span>}
-      <button className="btn ghost" onClick={() => supabase().auth.signOut()}>
-        Salir
-      </button>
-    </>
-  );
-}
+import { useLibrary } from "@/lib/library";
+import { isCloud } from "@/lib/repo";
+import { openPalette } from "@/lib/ui-store";
+import { Search, User } from "./icons";
 
 export interface Crumb {
   label: string;
   href?: string;
 }
 
-export default function TopBar({ crumbs = [], children }: { crumbs?: Crumb[]; children?: React.ReactNode }) {
+export default function TopBar({ crumbs = [], children, guest }: { crumbs?: Crumb[]; children?: React.ReactNode; guest?: boolean }) {
+  const offline = useLibrary((s) => s.offline);
   return (
     <header className="topbar">
       <Link href="/" className="brand" aria-label="Laboratorio, ir al inicio">
@@ -47,8 +35,20 @@ export default function TopBar({ crumbs = [], children }: { crumbs?: Crumb[]; ch
       )}
       <div className="spacer" />
       {children}
+      {offline && !guest && <span className="local-banner" title="Puedes seguir: los cambios se subirán al volver la conexión">Sin conexión</span>}
       {!isCloud && <span className="local-banner" title="Configura Supabase para guardar en la nube">Modo local</span>}
-      {isCloud && <Account />}
+      {!guest && (
+        <>
+          <button className="btn ghost top-search" onClick={() => openPalette()} aria-label="Buscar en todos tus esquemas (Ctrl+K)">
+            <Search />
+            <span>Buscar</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <Link href="/cuenta" className="btn icon ghost" aria-label="Tu cuenta, papelera y copias" title="Tu cuenta">
+            <User />
+          </Link>
+        </>
+      )}
     </header>
   );
 }

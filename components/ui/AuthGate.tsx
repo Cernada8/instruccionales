@@ -1,7 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { isCloud, supabase } from "@/lib/repo";
+import { usePathname } from "next/navigation";
+import { flushDrafts, syncLibrary, useLibrary } from "@/lib/library";
+import { friendlyError, isCloud, readSession, supabase } from "@/lib/repo";
+import { resetSavers, saverFor } from "@/lib/saver";
+import { toast } from "@/lib/ui-store";
 
 type Mode = "in" | "up" | "forgot" | "recovery";
 
@@ -19,24 +23,46 @@ function authError(message: string): string {
 const strongEnough = (p: string) => p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
-  const [session, setSession] = useState<Session | null | undefined>(isCloud ? undefined : null);
+  const [state, setState] = useState<{ session: Session | null; uid: string | null } | undefined>(undefined);
   const [recovery, setRecovery] = useState(false);
+  const isShared = usePathname().startsWith("/s/");
 
   useEffect(() => {
-    if (!isCloud) return;
-    const sb = supabase();
-    sb.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = sb.auth.onAuthStateChange((event, s) => {
-      if (event === "PASSWORD_RECOVERY") setRecovery(true);
-      setSession(s);
-    });
-    return () => data.subscription.unsubscribe();
+    let alive = true;
+    const apply = (s: { session: Session | null; uid: string | null }) => {
+      if (!alive) return;
+      if (s.uid !== useLibrary.getState().uid) resetSavers();
+      setState(s);
+      if (s.uid)
+        syncLibrary(s.uid)
+          .then(() => flushDrafts((id) => Boolean(saverFor(id))))
+          .catch((e) => toast(friendlyError(e), { tone: "error" }));
+    };
+    readSession().then(apply);
+    const online = () => void readSession().then(apply);
+    window.addEventListener("online", online);
+    // al volver a la app, trae lo que hayas cambiado en otro dispositivo
+    const seen = () => !document.hidden && useLibrary.getState().uid && void syncLibrary().catch(() => {});
+    document.addEventListener("visibilitychange", seen);
+    const sub = isCloud
+      ? supabase().auth.onAuthStateChange((event, session) => {
+          if (event === "PASSWORD_RECOVERY") setRecovery(true);
+          // Supabase pide no llamar a su cliente dentro de este aviso
+          if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "PASSWORD_RECOVERY") setTimeout(() => apply({ session, uid: session?.user.id ?? null }), 0);
+        }).data.subscription
+      : null;
+    return () => {
+      alive = false;
+      window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", seen);
+      sub?.unsubscribe();
+    };
   }, []);
 
-  if (!isCloud) return <>{children}</>;
-  if (session === undefined) return null;
-  if (recovery && session) return <Login initial="recovery" onDone={() => setRecovery(false)} />;
-  if (!session) return <Login initial="in" />;
+  if (isShared) return <>{children}</>;
+  if (!state) return null;
+  if (recovery && state.session) return <Login initial="recovery" onDone={() => setRecovery(false)} />;
+  if (!state.uid) return <Login initial="in" />;
   return <>{children}</>;
 }
 
@@ -95,8 +121,8 @@ function Login({ initial, onDone }: { initial: Mode; onDone?: () => void }) {
   };
 
   const copy: Record<Mode, { lead: string; cta: string }> = {
-    in: { lead: "Entra en tu laboratorio. Cada cuenta es privada: lo que guardes solo lo ves tú.", cta: "Entrar" },
-    up: { lead: "Crea tu cuenta gratis. Tus esquemas son privados y solo los ves tú.", cta: "Crear cuenta" },
+    in: { lead: "Entra en tu laboratorio. Cada cuenta es privada: lo que guardes solo lo ves tú, salvo que lo compartas.", cta: "Entrar" },
+    up: { lead: "Crea tu cuenta gratis. Tus esquemas son privados salvo los que decidas compartir.", cta: "Crear cuenta" },
     forgot: { lead: "Escribe tu email y te mandamos un enlace para elegir una contraseña nueva.", cta: "Enviar enlace" },
     recovery: { lead: "Elige tu nueva contraseña.", cta: "Guardar contraseña" },
   };

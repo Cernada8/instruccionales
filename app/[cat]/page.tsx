@@ -7,22 +7,14 @@ import ImportModal from "@/components/ui/ImportModal";
 import { Copy, Plus, Trash, Upload } from "@/components/ui/icons";
 import { getCategory } from "@/lib/categories";
 import { useHud } from "@/lib/hud-store";
-import { createSchema, deleteSchema, duplicateSchema, friendlyError, listSchemas } from "@/lib/repo";
+import { activeSchemas, createSchema, duplicateSchema, trash, useLibrary } from "@/lib/library";
+import { friendlyError } from "@/lib/repo";
+import { SAMPLE } from "@/lib/sample";
+import { fold } from "@/lib/search";
+import { cardsOf, mastery } from "@/lib/study";
 import { importMarkdown } from "@/lib/tree";
-
-const SAMPLE = `# Ejemplo: barrido desde media guardia
-## Entrada
-- Underhook profundo por debajo de la axila
-  - Cabeza pegada a su pecho
-  - ⚠️ No dejar el codo lejos del cuerpo
-## Barrido
-1. Agarro su talón con la mano libre
-2. Subo a rodilla y empujo con el hombro
-3. 🔑 El peso va hacia su pierna atrapada
-## Si me hace crossface
-- 🔁 Frame en la cara y recupero la rodilla
-`;
-import type { SchemaSummary } from "@/lib/types";
+import type { Schema } from "@/lib/types";
+import { toast } from "@/lib/ui-store";
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
@@ -32,67 +24,47 @@ export default function CategoryPage() {
   const category = getCategory(cat);
   const router = useRouter();
   const setScene = useHud((s) => s.setScene);
-  const [items, setItems] = useState<SchemaSummary[] | null>(null);
+  const { schemas, reviews, ready } = useLibrary();
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!category) return;
-    setScene("category", category.id);
-    listSchemas(category.id)
-      .then(setItems)
-      .catch((e) => {
-        setError(friendlyError(e));
-        setItems([]);
-      });
+    if (category) setScene("category", category.id);
   }, [category, setScene]);
 
+  const items = useMemo(
+    () =>
+      activeSchemas({ schemas })
+        .filter((s) => s.category === category?.id)
+        .map((s) => {
+          const cards = cardsOf(s);
+          return { s, videos: s.nodes.reduce((a, n) => a + n.videos.length, 0), cards: cards.length, known: cards.filter((c) => mastery(reviews[c.key]) >= 2).length };
+        }),
+    [schemas, reviews, category],
+  );
   const filtered = useMemo(() => {
-    if (!items) return [];
-    const s = q.trim().toLowerCase();
-    return s ? items.filter((i) => (i.title + " " + i.description).toLowerCase().includes(s)) : items;
+    const w = fold(q.trim());
+    return w ? items.filter(({ s }) => fold(`${s.title} ${s.description}`).includes(w)) : items;
   }, [items, q]);
 
   if (!category) notFound();
 
-  const create = async () => {
+  const attempt = async (fn: () => Promise<void>) => {
     try {
-      const s = await createSchema(category.id, "Nuevo esquema");
-      router.push(`/${category.id}/${s.id}`);
+      await fn();
     } catch (e) {
-      setError(friendlyError(e));
+      toast(friendlyError(e), { tone: "error" });
     }
   };
-
-  const createSample = async () => {
-    try {
-      const d = importMarkdown(SAMPLE, "Ejemplo");
-      const s = await createSchema(category.id, d.title, d.nodes);
-      router.push(`/${category.id}/${s.id}`);
-    } catch (e) {
-      setError(friendlyError(e));
-    }
-  };
-
-  const remove = async (s: SchemaSummary) => {
-    if (!confirm(`¿Eliminar "${s.title}"? No se puede deshacer.`)) return;
-    try {
-      await deleteSchema(s.id);
-      setItems((prev) => prev?.filter((x) => x.id !== s.id) ?? null);
-    } catch (e) {
-      setError(friendlyError(e));
-    }
-  };
-
-  const duplicate = async (s: SchemaSummary) => {
-    try {
-      await duplicateSchema(s.id);
-      setItems(await listSchemas(category.id));
-    } catch (e) {
-      setError(friendlyError(e));
-    }
-  };
+  const open = (s: Schema) => router.push(`/${category.id}/${s.id}`);
+  const create = () => attempt(async () => open(await createSchema(category.id)));
+  const createSample = () => attempt(async () => open(await createSchema(category.id, importMarkdown(SAMPLE, "Ejemplo"))));
+  const duplicate = (s: Schema) => attempt(async () => void (await duplicateSchema(s.id)));
+  const remove = (s: Schema) =>
+    attempt(async () => {
+      await trash(s.id);
+      toast(`«${s.title}» está en la papelera`, { action: { label: "Deshacer", run: () => void attempt(() => trash(s.id, false)) } });
+    });
 
   return (
     <>
@@ -108,20 +80,19 @@ export default function CategoryPage() {
             <button className="btn" onClick={() => setImporting(true)}>
               <Upload /> Importar .xmind
             </button>
-            {items && items.length > 3 && (
+            {items.length > 3 && (
               <input className="search" type="search" placeholder="Buscar esquema" aria-label="Buscar esquema" value={q} onChange={(e) => setQ(e.target.value)} />
             )}
           </div>
-          {error && <p className="err" role="alert">{error}</p>}
 
-          {items && items.length === 0 && (
+          {ready && items.length === 0 && (
             <div className="hud-panel empty">
               <h3>Aún no hay esquemas de {category.name.toLowerCase()}</h3>
               <p>Importa tus mapas de XMind tal cual o empieza uno desde cero.</p>
               <ol>
                 <li>Cada nodo es un paso o un detalle. Con <kbd>Tab</kbd> creas uno dentro y con <kbd>Enter</kbd> otro al lado.</li>
                 <li>Pega enlaces de YouTube o Bilibili en el panel derecho y elige el minuto exacto.</li>
-                <li>Todo se guarda solo y solo lo ves tú.</li>
+                <li>Todo se guarda solo. Después, «Repasar» te pregunta las técnicas para que se te queden.</li>
               </ol>
               <div className="empty-actions">
                 <button className="btn" onClick={createSample}>
@@ -132,7 +103,7 @@ export default function CategoryPage() {
           )}
 
           <ul className="schema-list">
-            {filtered.map((s) => (
+            {filtered.map(({ s, videos, cards, known }) => (
               <li key={s.id} className="schema-card hud-panel" onClick={() => router.push(`/${category.id}/${s.id}`)}>
                 <h3>
                   <Link href={`/${category.id}/${s.id}`} onClick={(e) => e.stopPropagation()}>
@@ -142,13 +113,18 @@ export default function CategoryPage() {
                 {s.description && <p>{s.description}</p>}
                 <div className="schema-stats">
                   <span>
-                    <b>{s.nodeCount}</b> nodos
+                    <b>{s.nodes.length}</b> nodos
                   </span>
                   <span>
-                    <b>{s.videoCount}</b> vídeos
+                    <b>{videos}</b> {videos === 1 ? "vídeo" : "vídeos"}
                   </span>
                   <span>{fmtDate(s.updated_at)}</span>
                 </div>
+                {known > 0 && (
+                  <div className="known" role="img" aria-label={`Te sabes ${known} de ${cards} técnicas`} title={`Te sabes ${known} de ${cards} técnicas`}>
+                    <i style={{ width: `${(known / cards) * 100}%` }} />
+                  </div>
+                )}
                 <div className="card-tools" onClick={(e) => e.stopPropagation()}>
                   <button className="btn icon ghost" title="Duplicar" aria-label={`Duplicar ${s.title}`} onClick={() => duplicate(s)}>
                     <Copy />
@@ -165,17 +141,15 @@ export default function CategoryPage() {
       {importing && (
         <ImportModal
           onClose={() => setImporting(false)}
-          onImport={async (docs) => {
-            const created = [];
-            try {
-              for (const d of docs) created.push(await createSchema(category.id, d.title, d.nodes));
-            } catch (e) {
-              setError(friendlyError(e));
-            }
-            setImporting(false);
-            if (created.length === 1) router.push(`/${category.id}/${created[0].id}`);
-            else setItems(await listSchemas(category.id));
-          }}
+          onImport={(docs) =>
+            attempt(async () => {
+              const made: Schema[] = [];
+              for (const d of docs) made.push(await createSchema(category.id, d));
+              setImporting(false);
+              if (made.length === 1) open(made[0]);
+              else toast(`${made.length} esquemas importados`);
+            })
+          }
         />
       )}
     </>

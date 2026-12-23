@@ -1,7 +1,7 @@
-import type { NodeTag, TreeNode, VideoLink } from "./types";
+import type { NodeTag, SchemaDoc, TreeNode, VideoLink } from "./types";
 import { formatTime, parseTime, parseVideo, safeUrl } from "./video";
 
-export const LIMITS = { title: 300, notes: 5000, videos: 30, nodes: 3000 } as const;
+export const LIMITS = { title: 300, notes: 5000, videos: 30, nodes: 3000, links: 20, description: 2000 } as const;
 
 export const uid = () =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -217,6 +217,7 @@ function detectTag(text: string, ordered: boolean): { tag: NodeTag; text: string
     [/^(⚠️?|❌|error( común)?:|errores?:|no hacer:)\s*/i, "error"],
     [/^(🔑|⭐|clave:|detalle( clave)?:|key:)\s*/i, "clave"],
     [/^(🔁|contra:|counter:|contraataque:)\s*/i, "contra"],
+    [/^👣\s*/u, "paso"],
     [/^(paso\s*\d+[:.)-]?)\s*/i, "paso"],
   ];
   let found: NodeTag | null = null;
@@ -225,7 +226,7 @@ function detectTag(text: string, ordered: boolean): { tag: NodeTag; text: string
     for (const [re, tag] of rules) {
       if (re.test(t)) {
         found = found ?? tag;
-        if (tag !== "paso") t = t.replace(re, "");
+        if (tag !== "paso" || t.startsWith("👣")) t = t.replace(re, "");
         break;
       }
     }
@@ -245,7 +246,7 @@ function extractLinks(text: string): { rest: string; videos: VideoLink[] } {
     videos.push({
       id: uid(),
       url,
-      label: (label || "").replace(/^▶\s*/, "").trim().slice(0, LIMITS.title),
+      label: (label || "").replace(/^▶\s*/, "").replace(/^v[ií]deo$/i, "").trim().slice(0, LIMITS.title),
       start: p.start || lineStart,
     });
     return "";
@@ -338,26 +339,35 @@ export function importMarkdown(md: string, fallbackTitle = "Esquema importado"):
 
 const videoMd = (v: VideoLink) => {
   const t = v.start ? ` (${formatTime(v.start)})` : "";
-  return `[▶ ${v.label || "Vídeo"}](${v.url})${t}`;
+  const url = v.url.replace(/\(/g, "%28").replace(/\)/g, "%29");
+  return `[▶ ${v.label.replace(/[[\]]/g, "") || "Vídeo"}](${url})${t}`;
 };
+/** Las notas van como cita: si no, una lista de pasos se reimportaría como nodos sueltos. */
+const quote = (notes: string, ind = "") => notes.split("\n").filter((l) => l.trim()).map((l) => `${ind}> ${l}`);
 
 export function exportMarkdown(nodes: TreeNode[]): string {
-  const map = childrenMap(nodes);
   const root = getRoot(nodes);
+  return root ? exportBranch(nodes, root.id) : "";
+}
+
+/** Una rama suelta: es lo que se copia al portapapeles con Ctrl+C. */
+export function exportBranch(nodes: TreeNode[], id: string): string {
+  const map = childrenMap(nodes);
+  const root = nodes.find((n) => n.id === id);
   if (!root) return "";
   const out: string[] = [];
-  const tagPrefix: Record<NodeTag, string> = { none: "", paso: "", clave: "🔑 ", error: "⚠️ ", contra: "🔁 " };
+  const tagPrefix: Record<NodeTag, string> = { none: "", paso: "👣 ", clave: "🔑 ", error: "⚠️ ", contra: "🔁 " };
   const walk = (n: TreeNode, d: number) => {
     const title = tagPrefix[n.tag] + n.title;
     if (d <= 2) {
       out.push("", `${"#".repeat(d + 1)} ${title}`);
-      if (n.notes) out.push(n.notes);
+      if (n.notes) out.push(...quote(n.notes));
       n.videos.forEach((v) => out.push(`- ${videoMd(v)}`));
     } else {
       const ind = "  ".repeat(d - 3);
       const vids = n.videos.map((v) => " " + videoMd(v)).join("");
       out.push(`${ind}- ${title}${vids}`);
-      if (n.notes) n.notes.split("\n").forEach((l) => out.push(`${ind}  ${l}`));
+      if (n.notes) out.push(...quote(n.notes, `${ind}  `));
     }
     for (const c of map.get(n.id) ?? []) walk(c, d + 1);
   };
@@ -368,6 +378,10 @@ export function exportMarkdown(nodes: TreeNode[]): string {
 /** Recorta y normaliza un nodo antes de guardarlo (la base de datos también limita tamaños). */
 export function sanitizeNode(n: TreeNode): TreeNode {
   const tags = ["none", "paso", "clave", "error", "contra"] as const;
+  const links = (Array.isArray(n.links) ? n.links : [])
+    .filter((l) => UUID.test(String(l?.schemaId)) && l.nodeId)
+    .slice(0, LIMITS.links)
+    .map((l) => ({ schemaId: String(l.schemaId), nodeId: String(l.nodeId).slice(0, 40), title: String(l.title ?? "").slice(0, LIMITS.title) }));
   return {
     id: String(n.id).slice(0, 40),
     parentId: n.parentId === null ? null : String(n.parentId).slice(0, 40),
@@ -383,7 +397,53 @@ export function sanitizeNode(n: TreeNode): TreeNode {
         id: String(v.id).slice(0, 40),
         url: v.url,
         label: String(v.label ?? "").slice(0, LIMITS.title),
-        start: Math.max(0, Math.min(172800, Math.floor(Number(v.start) || 0))),
+        start: clampTime(v.start),
+        ...(clampTime(v.end) > clampTime(v.start) ? { end: clampTime(v.end) } : {}),
       })),
+    ...(links.length ? { links } : {}),
   };
+}
+
+const clampTime = (t: unknown) => Math.max(0, Math.min(172800, Math.floor(Number(t) || 0)));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Mismo contenido, sin importar el orden de las claves (Postgres las reordena en jsonb). */
+export const sameDoc = (a: SchemaDoc, b: SchemaDoc) =>
+  a.title === b.title && a.description === b.description && JSON.stringify(a.nodes.map(sanitizeNode)) === JSON.stringify(b.nodes.map(sanitizeNode));
+
+export function cleanDoc(d: SchemaDoc): SchemaDoc {
+  return {
+    title: d.title.slice(0, LIMITS.title) || "Sin título",
+    description: d.description.slice(0, LIMITS.description),
+    nodes: d.nodes.slice(0, LIMITS.nodes).map(sanitizeNode),
+  };
+}
+
+/** Copia con ids nuevos; `parentId` es de dónde colgará la raíz de la copia. */
+export function cloneBranch(nodes: TreeNode[], rootId: string, parentId: string | null): TreeNode[] {
+  const ids = descendants(nodes, rootId).add(rootId);
+  const remap = new Map([...ids].map((id) => [id, uid()]));
+  return nodes
+    .filter((n) => ids.has(n.id))
+    .map((n) => ({ ...n, id: remap.get(n.id)!, parentId: n.id === rootId ? parentId : remap.get(n.parentId!)!, videos: n.videos.map((v) => ({ ...v, id: uid() })) }));
+}
+
+/** Mueve un nodo un puesto arriba (-1) o abajo (+1) entre sus hermanos. */
+export function moveAmongSiblings(nodes: TreeNode[], id: string, dir: -1 | 1): TreeNode[] {
+  const me = nodes.find((n) => n.id === id);
+  if (!me?.parentId) return nodes;
+  const sibs = nodes.filter((n) => n.parentId === me.parentId);
+  const other = sibs[sibs.indexOf(me) + dir];
+  if (!other) return nodes;
+  return nodes.map((n) => (n === me ? other : n === other ? me : n));
+}
+
+export function pathOf(byId: Map<string, TreeNode>, id: string): TreeNode[] {
+  const out: TreeNode[] = [];
+  let cur = byId.get(id);
+  while (cur?.parentId && out.length < 200) {
+    cur = byId.get(cur.parentId);
+    if (cur) out.unshift(cur);
+  }
+  return out;
 }

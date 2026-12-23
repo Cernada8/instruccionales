@@ -1,142 +1,222 @@
 "use client";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { CategoryId, Schema, SchemaSummary, TreeNode } from "./types";
-import { LIMITS, newNode, sanitizeNode } from "./tree";
+import { createClient, isAuthRetryableFetchError, type Session, type SupabaseClient } from "@supabase/supabase-js";
+import type { Review, Schema, SchemaDoc, SchemaVersion, SharedSchema } from "./types";
+import { cleanDoc, sameDoc, sanitizeNode } from "./tree";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 export const isCloud = Boolean(URL_ && KEY);
 
+/** Otro dispositivo (u otra pestaña) guardó este esquema después de que lo abrieras. */
+export class ConflictError extends Error {
+  constructor(public server: Schema) {
+    super("conflict");
+  }
+}
+/** El esquema ya no existe o está en la papelera. */
+export class GoneError extends Error {}
+
+export const isNetworkError = (e: unknown) =>
+  (typeof navigator !== "undefined" && !navigator.onLine) || /Failed to fetch|NetworkError|Load failed|network|timed? ?out|\b50[234]\b/i.test((e as { message?: string })?.message ?? String(e));
+
 /** Traduce los errores de Supabase a mensajes que entiende cualquiera. */
 export function friendlyError(e: unknown): string {
   const msg = (e as { message?: string })?.message ?? String(e);
-  if (/máximo de 500/.test(msg)) return "Has llegado al máximo de 500 esquemas. Borra alguno para crear más.";
+  if (/máximo de 500/.test(msg)) return "Has llegado al máximo de 500 esquemas. Borra alguno y vacía la papelera para crear más.";
   if (/schemas_nodes_size|too large|payload/i.test(msg)) return "Este esquema es demasiado grande para guardarlo. Divide la rama en otro esquema.";
-  if (/JWT|session|not authenticated|401/i.test(msg)) return "Tu sesión ha caducado. Vuelve a entrar.";
-  if (/Failed to fetch|NetworkError|network/i.test(msg)) return "Sin conexión. Los cambios se guardarán cuando vuelvas a tener internet.";
-  return "No se ha podido guardar. Inténtalo de nuevo en unos segundos.";
+  if (isNetworkError(e)) return "No hay conexión. Inténtalo cuando vuelvas a tener internet.";
+  if (/JWT|session|not authenticated|401|permission denied/i.test(msg)) return "Tu sesión ha caducado. Vuelve a entrar.";
+  return "No se ha podido completar. Inténtalo de nuevo en unos segundos.";
 }
 
 let _sb: SupabaseClient | null = null;
 export function supabase(): SupabaseClient {
   if (!isCloud) throw new Error("Supabase no está configurado");
-  if (!_sb) _sb = createClient(URL_!, KEY!, { auth: { persistSession: true, autoRefreshToken: true } });
+  _sb ??= createClient(URL_!, KEY!, { auth: { persistSession: true, autoRefreshToken: true } });
   return _sb;
 }
 
-const summarize = (s: Schema): SchemaSummary => {
-  const { nodes, ...rest } = s;
-  return {
-    ...rest,
-    nodeCount: nodes.length,
-    videoCount: nodes.reduce((a, n) => a + n.videos.length, 0),
-  };
-};
+/* ─────────────── sesión ─────────────── */
+const UID_KEY = "laboratorio.uid";
+/** Sin conexión y con la sesión caducada seguimos sabiendo quién eres, para abrir lo que hay en este dispositivo. */
+export async function readSession(): Promise<{ session: Session | null; uid: string | null }> {
+  if (!isCloud) return { session: null, uid: "local" };
+  const { data, error } = await supabase().auth.getSession();
+  if (data.session) {
+    localStorage.setItem(UID_KEY, data.session.user.id);
+    return { session: data.session, uid: data.session.user.id };
+  }
+  const offline = Boolean(error && (isAuthRetryableFetchError(error) || isNetworkError(error)));
+  return { session: null, uid: offline ? localStorage.getItem(UID_KEY) : null };
+}
+export const forgetUid = () => localStorage.removeItem(UID_KEY);
 
 /* ─────────────── almacenamiento local (sin Supabase) ─────────────── */
-const LS_KEY = "laboratorio.schemas.v1";
-const readLocal = (): Schema[] => {
-  if (typeof window === "undefined") return [];
+const LS = "laboratorio.schemas.v1";
+const LS_REVIEWS = "laboratorio.reviews.v1";
+const LS_VERSIONS = "laboratorio.versions.v1";
+function readLS<T>(key: string): T[] {
   try {
-    return JSON.parse(localStorage.getItem(LS_KEY) || "[]");
+    return JSON.parse(localStorage.getItem(key) || "[]");
   } catch {
     return [];
   }
-};
-const writeLocal = (all: Schema[]) => localStorage.setItem(LS_KEY, JSON.stringify(all));
+}
+const writeLS = (key: string, all: unknown[]) => localStorage.setItem(key, JSON.stringify(all));
+const localSchemas = () => readLS<Schema>(LS).map((s) => ({ ...s, version: s.version ?? 1, share_token: null, deleted_at: s.deleted_at ?? null }));
 
-/* ─────────────── API ─────────────── */
-export async function listSchemas(category: CategoryId): Promise<SchemaSummary[]> {
-  if (!isCloud) {
-    return readLocal()
-      .filter((s) => s.category === category)
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-      .map(summarize);
-  }
-  const { data, error } = await supabase()
-    .from("schemas")
-    .select("id, category, title, description, nodes, created_at, updated_at")
-    .eq("category", category)
-    .order("updated_at", { ascending: false });
+/* ─────────────── esquemas ─────────────── */
+const COLS = "id, category, title, description, nodes, created_at, updated_at, version, share_token, deleted_at";
+export type SchemaHead = Pick<Schema, "id" | "version" | "share_token" | "deleted_at">;
+
+/** Solo identificadores y versión: con esto sabemos qué hay que descargar y qué ya tenemos. */
+export async function listHeads(): Promise<SchemaHead[]> {
+  if (!isCloud) return localSchemas();
+  const { data, error } = await supabase().from("schemas").select("id, version, share_token, deleted_at");
   if (error) throw error;
-  return (data as Schema[]).map(summarize);
+  return data as SchemaHead[];
 }
 
-export async function countByCategory(): Promise<Record<CategoryId, number>> {
-  const out: Record<CategoryId, number> = { guardia: 0, pasajes: 0, derribos: 0 };
-  if (!isCloud) {
-    readLocal().forEach((s) => (out[s.category] += 1));
-    return out;
+export async function getSchemas(ids: string[]): Promise<Schema[]> {
+  if (!isCloud) return localSchemas().filter((s) => ids.includes(s.id));
+  const out: Schema[] = [];
+  for (let i = 0; i < ids.length; i += 25) {
+    const { data, error } = await supabase().from("schemas").select(COLS).in("id", ids.slice(i, i + 25));
+    if (error) throw error;
+    out.push(...(data as Schema[]));
   }
-  const { data, error } = await supabase().from("schemas").select("category");
-  if (error) throw error;
-  (data as { category: CategoryId }[]).forEach((r) => (out[r.category] += 1));
   return out;
 }
 
 export async function getSchema(id: string): Promise<Schema | null> {
-  if (!isCloud) return readLocal().find((s) => s.id === id) ?? null;
-  const { data, error } = await supabase().from("schemas").select("*").eq("id", id).maybeSingle();
+  if (!isCloud) return localSchemas().find((s) => s.id === id) ?? null;
+  const { data, error } = await supabase().from("schemas").select(COLS).eq("id", id).maybeSingle();
   if (error) throw error;
   return data as Schema | null;
 }
 
-export async function createSchema(
-  category: CategoryId,
-  title = "Nuevo esquema",
-  nodes?: TreeNode[],
-  description = "",
-): Promise<Schema> {
-  title = title.slice(0, LIMITS.title) || "Nuevo esquema";
-  const initial = (nodes ?? [newNode(null, title)]).slice(0, LIMITS.nodes).map(sanitizeNode);
+export async function insertSchema(category: Schema["category"], input: SchemaDoc, id = crypto.randomUUID() as string): Promise<Schema> {
+  const doc = cleanDoc(input);
   if (!isCloud) {
     const now = new Date().toISOString();
-    const s: Schema = { id: crypto.randomUUID(), category, title, description, nodes: initial, created_at: now, updated_at: now };
-    writeLocal([s, ...readLocal()]);
+    const s: Schema = { id, category, ...doc, created_at: now, updated_at: now, version: 1, share_token: null, deleted_at: null };
+    writeLS(LS, [s, ...localSchemas()]);
     return s;
   }
-  const { data, error } = await supabase()
-    .from("schemas")
-    .insert({ category, title, description, nodes: initial })
-    .select("*")
-    .single();
+  const { data, error } = await supabase().from("schemas").insert({ id, category, ...doc }).select(COLS).single();
   if (error) throw error;
   return data as Schema;
 }
 
-export async function saveSchema(input: Pick<Schema, "id" | "title" | "description" | "nodes">): Promise<void> {
-  const s = {
-    id: input.id,
-    title: input.title.slice(0, LIMITS.title) || "Sin título",
-    description: input.description.slice(0, 2000),
-    nodes: input.nodes.slice(0, LIMITS.nodes).map(sanitizeNode),
-  };
+/** Guarda solo si nadie más ha guardado desde `base`. Devuelve la versión nueva. */
+export async function saveSchema(id: string, input: SchemaDoc, base: number): Promise<{ version: number; updated_at: string }> {
+  const doc = cleanDoc(input);
   if (!isCloud) {
-    const all = readLocal();
-    const i = all.findIndex((x) => x.id === s.id);
-    if (i >= 0) all[i] = { ...all[i], ...s, updated_at: new Date().toISOString() };
-    writeLocal(all);
+    const all = localSchemas();
+    const cur = all.find((s) => s.id === id);
+    if (!cur) throw new GoneError();
+    if (cur.version !== base) {
+      if (sameDoc(cur, doc)) return cur;
+      throw new ConflictError(cur);
+    }
+    const versions = readLS<SchemaVersion & { schema_id: string; doc: SchemaDoc; saved: number }>(LS_VERSIONS);
+    const last = versions.filter((v) => v.schema_id === id).at(-1);
+    if (!last || Date.now() - last.saved > 600000 || doc.nodes.length <= cur.nodes.length - 5) {
+      versions.push({ id: Date.now(), schema_id: id, title: cur.title, node_count: cur.nodes.length, edited_at: cur.updated_at, saved: Date.now(), doc: { title: cur.title, description: cur.description, nodes: cur.nodes } });
+      writeLS(LS_VERSIONS, versions.slice(-40));
+    }
+    const next = { ...cur, ...doc, version: base + 1, updated_at: new Date().toISOString() };
+    writeLS(LS, all.map((s) => (s.id === id ? next : s)));
+    return next;
+  }
+  const { data, error } = await supabase().from("schemas").update(doc).eq("id", id).eq("version", base).select("version, updated_at").maybeSingle();
+  if (error) throw error;
+  if (data) return data as { version: number; updated_at: string };
+  const server = await getSchema(id);
+  if (!server) throw new GoneError();
+  // La vez anterior sí llegó, pero se cortó la respuesta: no hay conflicto de verdad
+  if (sameDoc(server, doc)) return server;
+  throw new ConflictError(server);
+}
+
+export async function patchSchema(id: string, patch: Partial<Pick<Schema, "share_token" | "deleted_at">>): Promise<void> {
+  if (!isCloud) {
+    writeLS(LS, localSchemas().map((s) => (s.id === id ? { ...s, ...patch } : s)));
     return;
   }
-  const { error } = await supabase()
-    .from("schemas")
-    .update({ title: s.title, description: s.description, nodes: s.nodes })
-    .eq("id", s.id);
+  const { error } = await supabase().from("schemas").update(patch).eq("id", id);
   if (error) throw error;
 }
 
-export async function deleteSchema(id: string): Promise<void> {
+export async function destroySchemas(ids: string[]): Promise<void> {
+  if (!ids.length) return;
   if (!isCloud) {
-    writeLocal(readLocal().filter((s) => s.id !== id));
+    writeLS(LS, localSchemas().filter((s) => !ids.includes(s.id)));
+    writeLS(LS_REVIEWS, readLS<Review>(LS_REVIEWS).filter((r) => !ids.includes(r.schema_id)));
     return;
   }
-  const { error } = await supabase().from("schemas").delete().eq("id", id);
+  const { error } = await supabase().from("schemas").delete().in("id", ids);
   if (error) throw error;
 }
 
-export async function duplicateSchema(id: string): Promise<Schema | null> {
-  const s = await getSchema(id);
-  if (!s) return null;
-  return createSchema(s.category, `${s.title} (copia)`, s.nodes, s.description);
+/* ─────────────── historial ─────────────── */
+export async function listVersions(schemaId: string): Promise<SchemaVersion[]> {
+  if (!isCloud) return readLS<SchemaVersion & { schema_id: string }>(LS_VERSIONS).filter((v) => v.schema_id === schemaId).reverse();
+  const { data, error } = await supabase().from("schema_versions").select("id, title, node_count, edited_at").eq("schema_id", schemaId).order("id", { ascending: false });
+  if (error) throw error;
+  return data as SchemaVersion[];
+}
+export async function getVersion(id: number): Promise<SchemaDoc> {
+  if (!isCloud) return readLS<{ id: number; doc: SchemaDoc }>(LS_VERSIONS).find((v) => v.id === id)!.doc;
+  const { data, error } = await supabase().from("schema_versions").select("title, description, nodes").eq("id", id).single();
+  if (error) throw error;
+  return cleanDoc(data as SchemaDoc);
+}
+
+/* ─────────────── repasos ─────────────── */
+const PAGE = 1000;
+export async function listReviews(): Promise<Review[]> {
+  if (!isCloud) return readLS<Review>(LS_REVIEWS);
+  const out: Review[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase()
+      .from("reviews")
+      .select("schema_id, node_id, stage, reps, lapses, due_at, last_at")
+      .order("schema_id")
+      .order("node_id")
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    out.push(...(data as Review[]));
+    if (data.length < PAGE) return out;
+  }
+}
+export async function putReviews(rows: Review[]): Promise<void> {
+  if (!rows.length) return;
+  if (!isCloud) {
+    const keys = new Set(rows.map((r) => `${r.schema_id}:${r.node_id}`));
+    writeLS(LS_REVIEWS, [...readLS<Review>(LS_REVIEWS).filter((r) => !keys.has(`${r.schema_id}:${r.node_id}`)), ...rows]);
+    return;
+  }
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await supabase().from("reviews").upsert(rows.slice(i, i + 500), { onConflict: "schema_id,node_id" });
+    if (error) throw error;
+  }
+}
+
+/* ─────────────── compartir y cuenta ─────────────── */
+export async function getShared(token: string): Promise<SharedSchema | null> {
+  const { data, error } = await supabase().rpc("get_shared_schema", { token });
+  if (error) {
+    if (/invalid input syntax/i.test(error.message)) return null;
+    throw error;
+  }
+  if (!data) return null;
+  const s = data as SharedSchema;
+  return { ...s, nodes: s.nodes.map(sanitizeNode) };
+}
+export async function deleteMyAccount(): Promise<void> {
+  const { error } = await supabase().rpc("delete_my_account");
+  if (error) throw error;
+  await supabase().auth.signOut({ scope: "local" });
 }

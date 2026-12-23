@@ -1,14 +1,11 @@
 "use client";
 import { createContext, useContext } from "react";
-import type { VideoLink } from "@/lib/types";
+import type { NodeLink } from "@/lib/types";
 
 export type AfterEdit = "none" | "child" | "sibling";
 
+/** Acciones estables: no cambian nunca, así que usarlas no vuelve a pintar los nodos. */
 export interface EditorApi {
-  editingId: string | null;
-  dropId: string | null;
-  /** texto inicial cuando se empieza a escribir directamente sobre un nodo */
-  seed: string | null;
   select: (id: string) => void;
   startEdit: (id: string, seed?: string | null) => void;
   commitTitle: (id: string, text: string, after: AfterEdit) => void;
@@ -16,8 +13,8 @@ export interface EditorApi {
   addChild: (id: string) => void;
   addSibling: (id: string) => void;
   toggleCollapse: (id: string) => void;
-  play: (v: VideoLink) => void;
-  /** teclas pulsadas antes de que el campo de edición tuviera el foco */
+  play: (nodeId: string, videoId: string) => void;
+  openLink: (l: NodeLink) => void;
   takeTypeAhead: () => string;
 }
 
