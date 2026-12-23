@@ -55,12 +55,11 @@ interface History {
 const ms = (n: number) => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : n);
 const frameKey = (id: string) => `laboratorio.encuadre.${id}`;
 
-/** La primera vez, un mapa grande se abre plegado: se ven todas las ramas y se lee desde el principio. */
+const seenKey = (id: string) => `laboratorio.visto.${id}`;
+/** Un mapa grande se abre plegado, para ver todas las ramas y leer desde el principio, hasta que despliegues o cambies algo: desde ahí manda lo que tú dejes. */
 function firstLook(schema: Schema, focus: string | null): TreeNode[] {
   const all = settleBranches(schema.nodes);
-  const seen = `laboratorio.visto.${schema.id}`;
-  if (all.length <= 25 || focus || all.some((n) => n.collapsed) || window.matchMedia(NARROW).matches || localStorage.getItem(VIEW_KEY) === "list" || localStorage.getItem(seen)) return all;
-  if (schema.id !== "shared") localStorage.setItem(seen, "1");
+  if (all.length <= 25 || focus || all.some((n) => n.collapsed) || window.matchMedia(NARROW).matches || localStorage.getItem(VIEW_KEY) === "list" || localStorage.getItem(seenKey(schema.id))) return all;
   const kids = childrenMap(all);
   return all.map((n) => (n.parentId && kids.get(n.id)?.length ? { ...n, collapsed: true } : n));
 }
@@ -194,6 +193,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   useEffect(() => {
     if (!saver || (lastDoc.current.nodes === nodes && lastDoc.current.description === description)) return;
     lastDoc.current = { nodes, description };
+    localStorage.setItem(seenKey(saver.id), "1");
     saver.change({ title: getRoot(nodes)?.title || "Sin título", description, nodes });
   }, [nodes, description, saver]);
   // salir de la página sube lo que quede; el guardado sigue aunque el editor ya no exista
