@@ -50,6 +50,16 @@ export async function readSession(): Promise<{ session: Session | null; uid: str
   const offline = Boolean(error && (isAuthRetryableFetchError(error) || isNetworkError(error)));
   return { session: null, uid: offline ? localStorage.getItem(UID_KEY) : null };
 }
+/** Quién usó este dispositivo por última vez y sigue con sesión guardada: permite pintar antes de comprobarla. */
+export function rememberedUid(): string | null {
+  if (!isCloud) return "local";
+  try {
+    const signedIn = Object.keys(localStorage).some((key) => /^sb-.+-auth-token$/.test(key));
+    return signedIn ? localStorage.getItem(UID_KEY) : null;
+  } catch {
+    return null;
+  }
+}
 export const forgetUid = () => localStorage.removeItem(UID_KEY);
 
 /* ─────────────── almacenamiento local (sin Supabase) ─────────────── */
@@ -88,6 +98,9 @@ export async function getSchemas(ids: string[]): Promise<Schema[]> {
   }
   return out;
 }
+
+/** Con mala cobertura es mejor seguir con lo que hay aquí que esperar sin fin. */
+export const withTimeout = <T,>(p: Promise<T>, ms = 8000): Promise<T> => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("network timeout")), ms))]);
 
 export async function getSchema(id: string): Promise<Schema | null> {
   if (!isCloud) return localSchemas().find((s) => s.id === id) ?? null;

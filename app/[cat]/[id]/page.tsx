@@ -6,47 +6,34 @@ import Editor from "@/components/editor/Editor";
 import TopBar from "@/components/ui/TopBar";
 import { getCategory } from "@/lib/categories";
 import { useHud } from "@/lib/hud-store";
-import { delDraft, getDraft, putSchema, syncLibrary, trash, useLibrary } from "@/lib/library";
-import { friendlyError, getSchema, isNetworkError } from "@/lib/repo";
+import { cachedSchema, getDraft, putSchema, trash, useLibrary } from "@/lib/library";
+import { friendlyError, getSchema, isCloud, isNetworkError, withTimeout } from "@/lib/repo";
 import { openSaver, saverFor, type Saver } from "@/lib/saver";
-import { sameDoc } from "@/lib/tree";
 import type { Schema } from "@/lib/types";
 
 type State = { kind: "loading" } | { kind: "missing" } | { kind: "error"; message: string } | { kind: "trashed"; schema: Schema } | { kind: "ok"; schema: Schema; saver: Saver };
 
-/** Abre la versión más reciente posible: nube, o lo guardado aquí si no hay internet, más lo que quedara sin subir. */
+/** Se abre al instante lo que hay en el dispositivo (con lo que quedara sin subir) y después se pone al día. */
 async function load(id: string): Promise<State> {
-  await saverFor(id)?.flush();
-  let server: Schema | null;
-  let cached = false;
-  try {
-    server = await getSchema(id);
-  } catch (e) {
-    if (!isNetworkError(e)) throw e;
-    await syncLibrary();
-    cached = true;
-    server = useLibrary.getState().schemas[id] ?? null;
-    if (!server) return { kind: "error", message: "No hay conexión y este esquema no está guardado en este dispositivo." };
-  }
-  if (!server) return { kind: "missing" };
-  if (server.deleted_at) return { kind: "trashed", schema: server };
   const live = saverFor(id);
+  let known = await cachedSchema(id);
+  if (!known) {
+    try {
+      known = await withTimeout(getSchema(id));
+    } catch (e) {
+      if (!isNetworkError(e)) throw e;
+      return { kind: "error", message: "No hay conexión y este esquema no está guardado en este dispositivo." };
+    }
+    if (known) putSchema(known);
+  }
+  if (!known) return { kind: "missing" };
+  if (known.deleted_at) return { kind: "trashed", schema: known };
   const draft = await getDraft(id);
-  if (!draft) {
-    putSchema(server);
-    return { kind: "ok", schema: server, saver: openSaver(id, server.version) };
-  }
-  // La copia de este dispositivo ya lleva dentro lo pendiente: que coincidan no quiere decir que se haya subido
-  if (!cached && sameDoc(draft.doc, server)) {
-    if (!live?.busy) await delDraft(id);
-    putSchema(server);
-    return { kind: "ok", schema: server, saver: openSaver(id, server.version) };
-  }
-  const saver = openSaver(id, draft.base);
-  const mine = { ...server, ...draft.doc };
-  if (draft.base >= server.version) saver.change(draft.doc);
-  else saver.conflictWith(server, draft.doc);
-  return { kind: "ok", schema: mine, saver };
+  if (!draft) return { kind: "ok", schema: known, saver: openSaver(id, known.version, known) };
+  const saver = live?.busy ? live : openSaver(id, draft.base, draft.from ?? null);
+  // si la nube ha cambiado desde el borrador, el guardado lo junta o pregunta
+  if (!live?.busy) saver.change(draft.doc);
+  return { kind: "ok", schema: { ...known, ...draft.doc }, saver };
 }
 
 export default function SchemaPage() {
@@ -58,7 +45,9 @@ export default function SchemaPage() {
 }
 
 function Open() {
-  const { cat, id } = useParams<{ cat: string; id: string }>();
+  const params = useParams<{ cat?: string; id?: string }>();
+  // sin conexión la página llega genérica (/abrir) y el esquema se lee de la dirección
+  const [cat = "", id = ""] = params.id ? [params.cat, params.id] : typeof window === "undefined" ? [] : window.location.pathname.slice(1).split("/");
   const focus = useSearchParams().get("n");
   const category = getCategory(cat);
   const setScene = useHud((s) => s.setScene);
@@ -71,7 +60,16 @@ function Open() {
     setState({ kind: "loading" });
     load(id)
       .catch((e): State => ({ kind: "error", message: friendlyError(e) }))
-      .then((s) => alive && setState(s));
+      .then(async (s) => {
+        if (!alive) return;
+        setState(s);
+        if (s.kind !== "ok" || !isCloud) return;
+        const server = await getSchema(id).catch(() => undefined);
+        if (!alive || server === undefined || s.saver.busy) return;
+        if (!server) return setState({ kind: "missing" });
+        if (server.deleted_at) return setState({ kind: "trashed", schema: server });
+        if (server.version > s.saver.version) putSchema(server);
+      });
     return () => {
       alive = false;
     };

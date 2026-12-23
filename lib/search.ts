@@ -1,5 +1,5 @@
 import type { Schema } from "./types";
-import { getRoot, pathOf } from "./tree";
+import { getRoot, labelOf, pathOf } from "./tree";
 import { TAGS } from "./categories";
 
 export interface Hit {
@@ -31,7 +31,7 @@ export function buildIndex(schemas: Schema[]): Entry[] {
       const path = isSchema ? s.description : pathOf(byId, n.id).map((x) => x.title).join(" › ");
       const tag = n.tag === "none" ? "" : TAGS.find((t) => t.id === n.tag)!.label;
       return {
-        schemaId: s.id, nodeId: n.id, category: s.category, title: n.title || "Sin título", path, isSchema, videos: n.videos.length,
+        schemaId: s.id, nodeId: n.id, category: s.category, title: labelOf(n), path, isSchema, videos: n.videos.length,
         notes: n.notes, t: fold(n.title), p: fold(path), n: fold(`${n.notes} ${tag} ${n.videos.map((v) => v.label).join(" ")}`),
       };
     });

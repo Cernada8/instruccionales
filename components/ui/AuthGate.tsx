@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { usePathname } from "next/navigation";
-import { flushDrafts, syncLibrary, useLibrary } from "@/lib/library";
-import { friendlyError, isCloud, readSession, supabase } from "@/lib/repo";
+import { flushDrafts, openCached, syncLibrary, useLibrary } from "@/lib/library";
+import { friendlyError, isCloud, readSession, rememberedUid, supabase } from "@/lib/repo";
 import { resetSavers, saverFor } from "@/lib/saver";
 import { toast } from "@/lib/ui-store";
 
@@ -38,12 +38,19 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
           .then(() => flushDrafts((id) => Boolean(saverFor(id))))
           .catch((e) => toast(friendlyError(e), { tone: "error" }));
     };
+    // lo que hay en el dispositivo se ve ya; la sesión se comprueba mientras tanto
+    const known = rememberedUid();
+    if (known) {
+      setState({ session: null, uid: known });
+      void openCached(known);
+    }
     readSession().then(apply);
     const online = () => void readSession().then(apply);
     window.addEventListener("online", online);
     // al volver a la app, trae lo que hayas cambiado en otro dispositivo
     const seen = () => !document.hidden && useLibrary.getState().uid && void syncLibrary().catch(() => {});
     document.addEventListener("visibilitychange", seen);
+    window.addEventListener("focus", seen);
     const sub = isCloud
       ? supabase().auth.onAuthStateChange((event, session) => {
           if (event === "PASSWORD_RECOVERY") setRecovery(true);
@@ -55,6 +62,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       alive = false;
       window.removeEventListener("online", online);
       document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("focus", seen);
       sub?.unsubscribe();
     };
   }, []);

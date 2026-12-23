@@ -2,7 +2,9 @@
 import { createContext, useContext } from "react";
 import type { NodeLink } from "@/lib/types";
 
-export type AfterEdit = "none" | "child" | "sibling";
+export type AfterEdit = "none" | "enter" | "child" | "sibling" | "out";
+/** dónde caería lo que se está arrastrando */
+export type DropAt = "in" | "before" | "after";
 
 /** Acciones estables: no cambian nunca, así que usarlas no vuelve a pintar los nodos. */
 export interface EditorApi {

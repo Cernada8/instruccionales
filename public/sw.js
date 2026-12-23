@@ -1,12 +1,34 @@
 // Permite abrir la app sin conexión. Solo guarda archivos de la propia web: tus esquemas
 // los guarda la app en IndexedDB, y nada de Supabase pasa por aquí.
-const PAGES = "paginas-v1";
+const PAGES = "paginas-v2";
 const FILES = "archivos-v1";
 const MAX_FILES = 160;
+const SHELL = "/abrir";
+const WARM = ["/", "/repaso", "/cuenta", "/guardia", "/pasajes", "/derribos", SHELL];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(PAGES).then((c) => c.addAll(["/", "/repaso", "/offline.html"])).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(PAGES).then((c) => c.add("/offline.html")).then(warm).then(() => self.skipWaiting()));
 });
+/** Guarda las páginas y todos sus archivos, para que abran sin red aunque no se hayan visitado. */
+async function warm() {
+  const [pages, files] = await Promise.all([caches.open(PAGES), caches.open(FILES)]);
+  for (const path of WARM) {
+    try {
+      const res = await fetch(path);
+      if (!res.ok || res.redirected) continue;
+      const html = await res.clone().text();
+      const assets = new Set(Array.from(html.matchAll(/static\/(?:chunks|css|media)\/[^"'\\\s)]+/g), (m) => "/_next/" + m[0]));
+      await Promise.all([...assets].map(async (a) => (await files.match(a)) || files.add(a).catch(() => {})));
+      await pages.put(new Request(self.location.origin + path), res);
+    } catch {
+      return;
+    }
+  }
+  await trim(files);
+}
+// tras cada despliegue la app avisa y se renueva la copia
+self.addEventListener("message", (e) => e.data === "warm" && e.waitUntil(warm()));
+
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== PAGES && k !== FILES).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
@@ -55,7 +77,11 @@ self.addEventListener("fetch", (e) => {
       },
       async () => {
         const c = await caches.open(PAGES);
-        return (await c.match(key, { ignoreVary: true })) || (isPage ? c.match("/offline.html") : Response.error());
+        const hit = await c.match(key, { ignoreVary: true });
+        if (hit) return hit;
+        if (!isPage) return Response.error();
+        const editor = /^\/(guardia|pasajes|derribos)\/[\w-]+$/.test(url.pathname);
+        return (editor && (await c.match(self.location.origin + SHELL, { ignoreVary: true }))) || c.match("/offline.html");
       },
     ),
   );

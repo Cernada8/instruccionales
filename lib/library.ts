@@ -3,6 +3,7 @@ import { create } from "zustand";
 import * as repo from "./repo";
 import { kv } from "./kv";
 import { reviewKey, type Grade, type Card, schedule } from "./study";
+import { mergeDocs } from "./merge";
 import { cloneBranch, getRoot, newNode, sameDoc } from "./tree";
 import type { CategoryId, Review, Schema, SchemaDoc } from "./types";
 
@@ -46,6 +47,18 @@ function dropSchemas(ids: string[]) {
   });
 }
 
+/** Pinta lo que hay en el dispositivo sin tocar la red: la sesión puede estar aún renovándose. */
+export async function openCached(uid: string) {
+  if (uid !== get().uid) set({ uid, ready: false, offline: !navigator.onLine, schemas: {}, reviews: {} });
+  await loadCache();
+}
+async function loadCache() {
+  const uid = get().uid;
+  if (get().ready || !repo.isCloud) return;
+  const [cached, reviews] = await Promise.all([kv.all<Schema>(`${uid}/schema/`), kv.get<Record<string, Review>>(k.reviews())]);
+  if (get().uid === uid && !get().ready && cached.length) set({ ready: true, schemas: Object.fromEntries(cached.map((s) => [s.id, s])), reviews: reviews ?? {} });
+}
+
 let running: Promise<void> | null = null;
 /** Sincroniza con la nube. Se puede llamar cuantas veces haga falta. */
 export function syncLibrary(uid?: string | null): Promise<void> {
@@ -63,14 +76,14 @@ export function syncLibrary(uid?: string | null): Promise<void> {
 async function doSync() {
   const uid = get().uid;
   const stale = () => get().uid !== uid;
-  if (!get().ready && repo.isCloud) {
-    const [cached, reviews] = await Promise.all([kv.all<Schema>(`${uid}/schema/`), kv.get<Record<string, Review>>(k.reviews())]);
-    if (stale()) return;
-    if (cached.length) set({ ready: true, schemas: Object.fromEntries(cached.map((s) => [s.id, s])), reviews: reviews ?? {} });
-  }
+  await loadCache();
+  if (stale()) return;
   try {
-    await flushReviews();
-    const [heads, reviews] = await Promise.all([repo.listHeads(), repo.listReviews()]);
+    const heads = await repo.listHeads();
+    if (stale()) return;
+    // un repaso que no se puede subir nunca debe impedir que lleguen los esquemas
+    await flushReviews(new Set(heads.map((h) => h.id)));
+    const reviews = await repo.listReviews();
     if (stale()) return;
     const have = get().schemas;
     const need = heads.filter((h) => !have[h.id] || have[h.id].version < h.version).map((h) => h.id);
@@ -102,6 +115,9 @@ async function doSync() {
     if (!repo.isNetworkError(e)) throw e;
   }
 }
+
+/** Lo que hay de un esquema en este dispositivo, sin esperar a la red. */
+export const cachedSchema = async (id: string): Promise<Schema | null> => get().schemas[id] ?? (repo.isCloud ? (await kv.get<Schema>(k.schema(id))) ?? null : null);
 
 /* ─────────────── esquemas ─────────────── */
 export const TRASH_DAYS = 30;
@@ -141,6 +157,8 @@ export interface Draft {
   id: string;
   base: number;
   doc: SchemaDoc;
+  /** el contenido de `base`, para poder juntar cambios de dos dispositivos */
+  from?: SchemaDoc;
 }
 export const getDraft = (id: string) => kv.get<Draft>(k.draft(id));
 export const setDraft = (d: Draft) => kv.set(k.draft(d.id), d);
@@ -153,9 +171,14 @@ export async function flushDrafts(skip: (id: string) => boolean = () => false): 
   for (const d of await allDrafts()) {
     if (skip(d.id)) continue;
     try {
-      const r = await repo.saveSchema(d.id, d.doc, d.base);
+      let doc = d.doc;
+      const r = await repo.saveSchema(d.id, doc, d.base).catch((e) => {
+        const both = e instanceof repo.ConflictError && d.from ? mergeDocs(d.from, d.doc, e.server) : null;
+        if (!both) throw e;
+        return repo.saveSchema(d.id, (doc = both), e.server.version);
+      });
       const s = get().schemas[d.id];
-      if (s) putSchema({ ...s, ...d.doc, version: r.version, updated_at: r.updated_at });
+      if (s) putSchema({ ...s, ...doc, version: r.version, updated_at: r.updated_at });
       const cur = await getDraft(d.id);
       if (cur && cur.base === d.base && sameDoc(cur.doc, d.doc)) await delDraft(d.id);
     } catch (e) {
@@ -174,13 +197,27 @@ const inOrder = <T,>(fn: () => Promise<T>) => {
   chain = p.catch(() => {});
   return p;
 };
-const flushReviews = () =>
+/** Sube los repasos pendientes. Devuelve cuántos quedan por no tener conexión. */
+export const flushReviews = (alive?: Set<string>) =>
   inOrder(async () => {
-    const pend = await pendingReviews();
-    const known = Object.values(pend).filter((r) => !get().ready || get().schemas[r.schema_id]);
-    if (known.length) await repo.putReviews(known);
-    if (Object.keys(pend).length) await kv.del(k.pending());
+    const pend = Object.values(await pendingReviews());
+    if (!pend.length) return 0;
+    const known = alive ? pend.filter((r) => alive.has(r.schema_id)) : pend;
+    try {
+      await repo.putReviews(known);
+    } catch (e) {
+      if (repo.isNetworkError(e)) throw e;
+      // uno malo (su esquema ya no existe) no puede tirar los demás
+      for (const r of known) await repo.putReviews([r]).catch((err) => (repo.isNetworkError(err) ? Promise.reject(err) : null));
+    }
+    await kv.del(k.pending());
+    return 0;
   });
+/** ¿Queda algo de los repasos sin subir? */
+export const unsentReviews = async () => {
+  await flushReviews().catch(() => {});
+  return Object.keys(await pendingReviews()).length;
+};
 
 export function grade(card: Card, g: Grade): Review {
   const r = schedule(get().reviews[card.key], card, g);

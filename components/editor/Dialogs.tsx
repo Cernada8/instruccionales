@@ -167,7 +167,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
         <li>Pega un enlace de vídeo con un nodo seleccionado y se añade a ese nodo. Pega una lista y se convierte en una rama.</li>
         <li>Escribe las notas con una línea por paso empezando con «-» y se verán numeradas.</li>
         <li>Con un vídeo de YouTube abierto, «Nodo en 4:12» crea un nodo con el vídeo en ese momento.</li>
-        <li>Arrastra un nodo sobre otro para meterlo dentro, o arriba y abajo para ordenarlo.</li>
+        <li>Suelta un nodo en el centro de otro para meterlo dentro, o entre dos para ordenarlo: una línea marca el hueco. En el móvil, tócalo antes para seleccionarlo.</li>
         <li>En «Conecta con» puedes enlazar una técnica con la que sigue, aunque esté en otro esquema.</li>
       </ul>
       <div className="modal-actions">

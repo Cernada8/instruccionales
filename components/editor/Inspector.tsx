@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useState } from "react";
 import { motion } from "motion/react";
 import { TAGS } from "@/lib/categories";
-import { uid } from "@/lib/tree";
+import { isGeneric, uid } from "@/lib/tree";
 import type { TreeNode, VideoLink } from "@/lib/types";
 import { formatTime, parseTime, parseVideo, providerName, safeUrl, thumbnail } from "@/lib/video";
 import { Close, Play, Plus, Trash } from "@/components/ui/icons";
@@ -17,15 +17,35 @@ interface Props {
   onDelete: () => void;
   onClose: () => void;
   onConnect: () => void;
-  /** id del nodo recién creado desde la lista: el cursor va directo al título */
-  focusTitle: string | null;
 }
 
-export default function Inspector({ node, isRoot, description, onDescription, onChange, onPlay, onDelete, onClose, onConnect, focusTitle }: Props) {
-  const titleRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (focusTitle === node.id) titleRef.current?.focus();
-  }, [focusTitle, node.id]);
+/** Lo que escribes aparece al instante; el mapa se redibuja detrás sin frenar el teclado. */
+function NotesField({ value, onText, ...rest }: { value: string; onText: (t: string) => void; placeholder: string; maxLength: number }) {
+  const [text, setText] = useState(value);
+  const [sent, setSent] = useState(value);
+  // deshacer, o un cambio que llega de otro dispositivo
+  if (value !== sent && text === sent) {
+    setSent(value);
+    setText(value);
+  }
+  return (
+    <textarea
+      {...rest}
+      className="textarea"
+      value={text}
+      onChange={(e) => {
+        const t = e.target.value;
+        setText(t);
+        startTransition(() => {
+          setSent(t);
+          onText(t);
+        });
+      }}
+    />
+  );
+}
+
+export default function Inspector({ node, isRoot, description, onDescription, onChange, onPlay, onDelete, onClose, onConnect }: Props) {
   const [url, setUrl] = useState("");
   const [label, setLabel] = useState("");
   const [time, setTime] = useState("");
@@ -79,7 +99,8 @@ export default function Inspector({ node, isRoot, description, onDescription, on
       <div className="inspector-scroll">
         <label className="field">
           <span>{isRoot ? "Nombre del instruccional" : "Título"}</span>
-          <input ref={titleRef} className="input" maxLength={300} value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
+          <input className="input" maxLength={300} value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
+          {!isRoot && isGeneric(node) && node.notes && <small className="hint">Ponle un nombre propio: lo encontrarás antes y al repasar te preguntará por él.</small>}
         </label>
 
         {isRoot ? (
@@ -102,12 +123,12 @@ export default function Inspector({ node, isRoot, description, onDescription, on
 
         <label className="field">
           <span>Notas</span>
-          <textarea
-            className="textarea"
+          <NotesField
+            key={node.id}
             value={node.notes}
             placeholder={"Detalles, grips, posición de la cadera…\nEscribe una línea por paso empezando con «-» y se verán numerados."}
             maxLength={5000}
-            onChange={(e) => onChange({ notes: e.target.value }, `notes-${node.id}`)}
+            onText={(notes) => onChange({ notes }, `notes-${node.id}`)}
           />
         </label>
 

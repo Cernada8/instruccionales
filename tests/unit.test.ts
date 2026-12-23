@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { cardsOf, buildSession, daysUntil, INTERVALS, mastery, reviewKey, schedule } from "@/lib/study";
-import { childrenMap, cleanDoc, cloneBranch, exportMarkdown, getRoot, importMarkdown, layoutTree, moveAmongSiblings, newNode, sameDoc, sanitizeNode } from "@/lib/tree";
+import { mergeDocs } from "@/lib/merge";
+import { childrenMap, cleanDoc, cloneBranch, exportMarkdown, getRoot, importMarkdown, labelOf, layoutTree, moveAmongSiblings, moveNode, newNode, sameDoc, sanitizeNode, settleBranches } from "@/lib/tree";
 import type { Review, Schema, TreeNode } from "@/lib/types";
-import { parseTime, parseVideo, safeUrl, urlAt } from "@/lib/video";
+import { embedUrl, parseTime, parseVideo, safeUrl, urlAt } from "@/lib/video";
 import { exportXmind, importXmind } from "@/lib/xmind";
 
 const node = (id: string, parentId: string | null, title: string, extra: Partial<TreeNode> = {}): TreeNode => ({ ...newNode(parentId, title), id, ...extra });
@@ -74,14 +75,36 @@ describe("tree", () => {
 describe("study", () => {
   const cards = cardsOf(schema(tree));
   it("asks techniques, not single steps", () => {
-    expect(cards.map((c) => c.title)).toEqual(["Opción 1", "Opción 2", "Nivel cuatro"]);
+    expect(cards.map((c) => c.title)).toEqual(["Opción 1", "Opción 2", "Barrido", "Nivel cuatro"]);
     expect(cards[0].path).toEqual(["Guardia X", "Triángulo"]);
-    expect(cards[0].answer.map((a) => a.text)).toEqual(["Rompo postura", "Subo cadera", "Cierro"]);
+    expect(cards[0].cue).toEqual(["Rompo postura"]);
+    expect(cards[0].answer.map((a) => a.text)).toEqual(["Subo cadera", "Cierro"]);
   });
   it("groups loose steps under their technique", () => {
     const g = cardsOf(schema([node("r", null, "R"), node("x", "r", "Barrido"), node("1", "x", "uno"), node("2", "x", "dos", { tag: "error" })]));
     expect(g).toHaveLength(1);
     expect(g[0].answer).toEqual([{ text: "uno", tag: "none" }, { text: "dos", tag: "error" }]);
+  });
+  it("tells unnamed options apart by their first steps", () => {
+    const o = (id: string, notes: string) => node(id, "x", `Opción ${id}`, { notes });
+    const g = cardsOf(schema([node("r", null, "R"), node("x", "r", "Espalda"), o("1", "- Le desestabilizo\n- Levanto su pierna\n- Giro"), o("2", "- Agarre\n- Tiro"), o("3", "- Le desestabilizo\n- Le empujo\n- Subo")]));
+    expect(g.map((c) => c.cue)).toEqual([["Le desestabilizo", "Levanto su pierna"], ["Agarre"], ["Le desestabilizo", "Le empujo"]]);
+    expect(g.every((c) => c.answer.length > 0)).toBe(true);
+    expect(labelOf(o("2", "- Agarre\n- Tiro"))).toBe("Opción 2: Agarre");
+  });
+  it("detailing one step never drops the technique", () => {
+    const steps = ["1", "2", "3", "4", "5"].map((i) => node(i, "x", `paso ${i}`));
+    for (const extra of [{ notes: "detalle" }, {}]) {
+      const l = [node("r", null, "R"), node("x", "r", "Barrido"), ...steps.map((n) => (n.id === "3" ? { ...n, ...extra } : n)), ...(extra.notes ? [] : [node("31", "3", "detalle")])];
+      const g = cardsOf(schema(l));
+      expect(g.map((c) => c.title)).toEqual(["Barrido", "paso 3"]);
+      expect(g[0].answer).toHaveLength(5);
+    }
+  });
+  it("doubts bring a technique back sooner", () => {
+    const now = new Date(2026, 0, 10, 12);
+    const top: Review = { schema_id: "s", node_id: "n", stage: 7, reps: 9, lapses: 0, due_at: now.toISOString(), last_at: now.toISOString() };
+    expect(daysUntil(schedule(top, { schemaId: "s", nodeId: "n" }, "dudas", now), now)).toBe(80);
   });
   it("spaces repeats out and brings failures back", () => {
     let now = new Date(2026, 0, 10, 20, 0);
@@ -115,11 +138,70 @@ describe("study", () => {
   });
 });
 
+describe("branches stay put", () => {
+  const sideOf = (l: TreeNode[]) => Object.fromEntries(l.filter((n) => n.side).map((n) => [n.id, `${n.side}${n.color}`]));
+  it("never moves or recolours an existing branch while building", () => {
+    let l = settleBranches([node("r", null, "R")]);
+    let before: Record<string, string> = {};
+    for (let b = 0; b < 6; b++) {
+      l = settleBranches([...l, node(`b${b}`, "r", `Rama ${b}`)]);
+      for (let k = 0; k < 5; k++) {
+        l = settleBranches([...l, node(`b${b}${k}`, `b${b}`, "paso", { notes: "- a\n- b\n- c" })]);
+        const now = sideOf(l);
+        for (const id in before) expect(now[id]).toBe(before[id]);
+        before = now;
+      }
+    }
+    expect(new Set(Object.values(before).map((v) => v[0]))).toEqual(new Set(["l", "r"]));
+    expect(new Set(Object.values(before).map((v) => v[1])).size).toBe(6);
+    const less = settleBranches(l.filter((n) => !n.id.startsWith("b1")));
+    for (const [id, v] of Object.entries(sideOf(less))) expect(v).toBe(before[id]);
+  });
+  it("fills both sides when one empties", () => {
+    const l = settleBranches([node("r", null, "R"), node("a", "r", "A", { side: "r", color: 0 }), node("b", "r", "B", { side: "r", color: 1 })]);
+    expect(sideOf(l)).toEqual({ a: "r0", b: "l1" });
+  });
+  it("drops inside, before and after", () => {
+    const kids = (l: TreeNode[], p: string) => l.filter((n) => n.parentId === p).map((n) => n.id);
+    expect(kids(moveNode(tree, "a2", "a1", "before"), "a")).toEqual(["a2", "a1"]);
+    expect(kids(moveNode(tree, "a1", "b1", "after"), "b")).toEqual(["b1", "a1", "b2"]);
+    expect(kids(moveNode(tree, "b1", "b2", "in"), "b2")).toEqual(["b21", "b1"]);
+    expect(moveNode(tree, "a1", "a2", "before")).toBe(tree);
+    expect(moveNode(tree, "b", "b21", "in")).toBe(tree);
+  });
+});
+
+describe("two devices", () => {
+  const doc = (nodes: TreeNode[]) => ({ title: "Guardia X", description: "", nodes });
+  const edit = (id: string, patch: Partial<TreeNode>, l = tree) => l.map((n) => (n.id === id ? { ...n, ...patch } : n));
+  const base = doc(tree);
+  it("joins edits to different things", () => {
+    const m = mergeDocs(base, doc([...edit("a1", { title: "Armbar", collapsed: true }), node("n1", "b", "mío")]), doc([...edit("a1", { notes: "- x\n- y" }).filter((n) => n.id !== "b21"), node("n2", "b", "suyo")]))!;
+    const by = new Map(m.nodes.map((n) => [n.id, n]));
+    expect(by.get("a1")).toMatchObject({ title: "Armbar", notes: "- x\n- y" });
+    expect([by.has("n1"), by.has("n2"), by.has("b21")]).toEqual([true, true, false]);
+  });
+  it("folding a branch is never a conflict", () => expect(mergeDocs(base, doc(edit("a", { collapsed: true })), doc(edit("a", { title: "Triangle" })))!.nodes.find((n) => n.id === "a")).toMatchObject({ title: "Triangle", collapsed: true }));
+  it("keeps the other side's order and the longer half-typed note", () => {
+    const m = mergeDocs(base, doc(edit("b1", { notes: "hola mundo" })), doc(moveNode(edit("b1", { notes: "hola" }), "a2", "a1", "before")))!;
+    expect(m.nodes.filter((n) => n.parentId === "a").map((n) => n.id)).toEqual(["a2", "a1"]);
+    expect(m.nodes.find((n) => n.id === "b1")!.notes).toBe("hola mundo");
+  });
+  it("asks when both changed the same thing", () => {
+    expect(mergeDocs(base, doc(edit("a1", { title: "uno" })), doc(edit("a1", { title: "dos" })))).toBeNull();
+    expect(mergeDocs(base, doc(edit("b21", { title: "uno" })), doc(tree.filter((n) => n.id !== "b21")))).toBeNull();
+    expect(mergeDocs(base, doc([...tree, node("z", "b21", "hijo")]), doc(tree.filter((n) => n.id !== "b21")))).toBeNull();
+    // cada uno mete una rama dentro de la otra
+    expect(mergeDocs(base, doc(moveNode(tree, "a", "b", "in")), doc(moveNode(tree, "b", "a", "in")))).toBeNull();
+  });
+});
+
 describe("video", () => {
   it("parses times and refuses unsafe links", () => {
     expect([parseTime("1:02:03"), parseTime("2m15s"), parseTime("90"), parseTime("abc")]).toEqual([3723, 135, 90, 0]);
     expect([safeUrl("javascript:alert(1)"), safeUrl("data:text/html,x"), safeUrl("https://u:p@x.com")]).toEqual([null, null, null]);
     expect(parseVideo("https://evilyoutube.com/watch?v=dQw4w9WgXcQ").provider).toBe("link");
+    expect(embedUrl("https://streamable.com/abc123")).toBe("https://streamable.com/e/abc123?autoplay=1");
     expect(parseVideo(urlAt(BILI, 750))).toMatchObject({ provider: "bilibili", page: 2, start: 750 });
   });
 });

@@ -19,11 +19,12 @@ import { Brain, Center, Child, Download, Fold, List, Map_, More, Panel, Redo, Re
 import { BRANCH_COLORS, getCategory } from "@/lib/categories";
 import { download, fileName } from "@/lib/download";
 import { createSchema, trash, useLibrary } from "@/lib/library";
+import { mergeDocs } from "@/lib/merge";
 import { friendlyError } from "@/lib/repo";
 import type { SaveState, Saver } from "@/lib/saver";
 import { cardsOf, mastery as masteryOf, reviewKey } from "@/lib/study";
 import {
-  childrenMap, cloneBranch, descendants, estimateHeight, exportBranch, exportMarkdown, getRoot, importMarkdown, layoutTree, LIMITS, moveAmongSiblings, newNode, nodeWidth, pathOf, sanitizeNode, uid, type Size,
+  childrenMap, cloneBranch, descendants, estimateHeight, exportBranch, exportMarkdown, getRoot, importMarkdown, layoutTree, LIMITS, moveAmongSiblings, moveNode, newNode, nodeWidth, pathOf, sanitizeNode, sameDoc, settleBranches, uid, type Size,
 } from "@/lib/tree";
 import type { NodeLink, Schema, SchemaDoc, TreeNode, VideoLink } from "@/lib/types";
 import { dialogOpen, nodeHref, openPalette, toast } from "@/lib/ui-store";
@@ -35,7 +36,7 @@ import HoloNode, { type HoloFlowNode, type HoloNodeData } from "./HoloNode";
 import Inspector from "./Inspector";
 import Outline from "./Outline";
 import Player from "./Player";
-import { EditorCtx, type AfterEdit, type EditorApi } from "./context";
+import { EditorCtx, type AfterEdit, type DropAt, type EditorApi } from "./context";
 import { useAnimatedLayout, type Pt } from "./useAnimatedLayout";
 
 const nodeTypes = { holo: HoloNode };
@@ -75,7 +76,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   const rf = useReactFlow<HoloFlowNode, HoloFlowEdge>();
   const category = getCategory(schema.category)!;
 
-  const [hist, setHist] = useState<History>({ past: [], present: schema.nodes, future: [], lastKey: null, lastAt: 0 });
+  const [hist, setHist] = useState<History>({ past: [], present: settleBranches(schema.nodes), future: [], lastKey: null, lastAt: 0 });
   const nodes = hist.present;
   const histRef = useRef(nodes);
   histRef.current = nodes;
@@ -89,10 +90,12 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     const saved = localStorage.getItem(VIEW_KEY);
     return saved === "map" || saved === "list" ? saved : window.matchMedia(NARROW).matches ? "list" : "map";
   });
-  const [dropId, setDropId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; at: DropAt } | null>(null);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(() => !readOnly && !window.matchMedia(NARROW).matches);
-  const [focusTitle, setFocusTitle] = useState<string | null>(null);
+  const [touch] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  /** nodos recién creados que aún no tienen título */
+  const fresh = useRef(new Set<string>());
   const [playing, setPlaying] = useState<{ nodeId: string; videoId: string } | null>(null);
   const [dialog, setDialog] = useState<"import" | "share" | "history" | "help" | null>(null);
   const [menu, setMenu] = useState(false);
@@ -118,7 +121,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     if (!r) return m;
     m.set(r.id, "#e6fbf7");
     (kids.get(r.id) ?? []).forEach((c, i) => {
-      const col = BRANCH_COLORS[i % BRANCH_COLORS.length];
+      const col = BRANCH_COLORS[(c.color ?? i) % BRANCH_COLORS.length];
       const walk = (id: string) => {
         m.set(id, col);
         (kids.get(id) ?? []).forEach((k) => walk(k.id));
@@ -131,8 +134,9 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   /* ───────── historia ───────── */
   const update = useCallback((fn: (prev: TreeNode[]) => TreeNode[], coalesce?: string) => {
     setHist((h) => {
-      const next = fn(h.present);
-      if (next === h.present) return h;
+      const raw = fn(h.present);
+      if (raw === h.present) return h;
+      const next = settleBranches(raw);
       if (next.length > LIMITS.nodes && next.length > h.present.length) {
         queueMicrotask(() => toast(`Un esquema admite hasta ${LIMITS.nodes} nodos. Divide esta parte en otro.`, { tone: "error" }));
         return h;
@@ -169,10 +173,34 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
 
   const loadDoc = useCallback((d: SchemaDoc, undoable: boolean) => {
     setDescription(d.description);
-    setHist((h) => ({ past: undoable ? [...h.past, h.present] : [], present: d.nodes, future: [], lastKey: null, lastAt: 0 }));
+    setHist((h) => ({ past: undoable ? [...h.past, h.present] : [], present: settleBranches(d.nodes), future: [], lastKey: null, lastAt: 0 }));
     setSelectedId(null);
     setEditingId(null);
   }, []);
+  // lo que llega de otro dispositivo entra en el mapa abierto, junto con lo que haya aquí
+  const remote = useLibrary((l) => l.schemas[schema.id]);
+  useEffect(() => {
+    if (saver && remote && remote.version > saver.version) saver.receive(remote);
+  }, [saver, remote, save.status]);
+  const descRef = useRef(description);
+  descRef.current = description;
+  useEffect(() => {
+    if (!saver) return;
+    saver.onRemote = (base, server) => {
+      const mine: SchemaDoc = { title: getRoot(histRef.current)?.title || "Sin título", description: descRef.current, nodes: histRef.current };
+      const both = base ? mergeDocs(base, mine, server) : server;
+      if (!both) return;
+      // cada uno conserva sus ramas plegadas
+      const folded = new Map(histRef.current.map((n) => [n.id, n.collapsed]));
+      const present = settleBranches(both.nodes.map((n) => (folded.has(n.id) ? { ...n, collapsed: folded.get(n.id) } : n)));
+      if (sameDoc({ ...both, nodes: present.map((n) => ({ ...n, collapsed: undefined })) }, { ...server, nodes: server.nodes.map((n) => ({ ...n, collapsed: undefined })) }))
+        lastDoc.current = { nodes: present, description: both.description };
+      setDescription(both.description);
+      setHist({ past: [], present, future: [], lastKey: null, lastAt: 0 });
+      setSelectedId((id) => (id && present.some((n) => n.id === id) ? id : null));
+    };
+    return () => void (saver.onRemote = null);
+  }, [saver]);
   const settle = async (keep: "mine" | "theirs") => {
     const other = save.conflict;
     if (!other || !saver) return;
@@ -212,31 +240,43 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     const accent = branchColor.get(p.node.id) ?? category.color;
     const level = mastery(p.node.id);
     const edit = editingId === p.node.id ? seed : undefined;
-    const drop = dropId === p.node.id;
-    if (prev && prev.node === p.node && prev.depth === p.depth && prev.childCount === childCount && prev.hiddenChildren === p.hiddenChildren && prev.accent === accent && prev.side === p.side && prev.mastery === level && prev.seed === edit && prev.drop === drop) return prev;
-    const d: HoloNodeData = { node: p.node, depth: p.depth, childCount, hiddenChildren: p.hiddenChildren, accent, side: p.side, mastery: level, seed: edit, drop, readOnly };
+    const dropAt = drop?.id === p.node.id ? drop.at : null;
+    if (prev && prev.node === p.node && prev.depth === p.depth && prev.childCount === childCount && prev.hiddenChildren === p.hiddenChildren && prev.accent === accent && prev.side === p.side && prev.mastery === level && prev.seed === edit && prev.drop === dropAt) return prev;
+    const d: HoloNodeData = { node: p.node, depth: p.depth, childCount, hiddenChildren: p.hiddenChildren, accent, side: p.side, mastery: level, seed: edit, drop: dropAt, readOnly };
     dataCache.current.set(p.node.id, d);
     return d;
   };
 
+  // Mismo objeto si el nodo no ha cambiado ni se ha movido: React Flow se salta todo su trabajo
+  const flowCache = useRef(new Map<string, HoloFlowNode>());
   const flowNodes: HoloFlowNode[] = placed.map((p) => {
     const moving = dragSet?.has(p.node.id);
     const m = measured.current.get(p.node.id);
     const pos = animated.get(p.node.id) ?? { x: p.x, y: p.y };
     const w = nodeWidth(p.depth, p.node);
-    return {
+    const x = pos.x + (moving ? drag!.dx : 0), y = pos.y + (moving ? drag!.dy : 0);
+    const mw = m?.w ?? w, mh = m?.h ?? estimateHeight(p.node, p.depth);
+    const data = dataFor(p);
+    const selected = p.node.id === selectedId;
+    // con el dedo se arrastra solo lo seleccionado: así deslizar mueve el mapa y no los nodos
+    const draggable = !readOnly && p.depth > 0 && editingId !== p.node.id && (!touch || selected);
+    const was = flowCache.current.get(p.node.id);
+    if (was && was.data === data && was.selected === selected && was.draggable === draggable && was.position.x === x && was.position.y === y && was.measured!.width === mw && was.measured!.height === mh && Boolean(was.className) === Boolean(moving)) return was;
+    const made: HoloFlowNode = {
       id: p.node.id,
       type: "holo",
       // estimación inicial: así React Flow pinta el nodo nuevo al instante (sin esperar a medirlo)
-      measured: m ? { width: m.w, height: m.h } : { width: w, height: estimateHeight(p.node, p.depth) },
-      position: { x: pos.x + (moving ? drag!.dx : 0), y: pos.y + (moving ? drag!.dy : 0) },
-      data: dataFor(p),
-      selected: p.node.id === selectedId,
-      draggable: !readOnly && p.depth > 0 && editingId !== p.node.id,
+      measured: { width: mw, height: mh },
+      position: { x, y },
+      data,
+      selected,
+      draggable,
       className: moving ? "dragging" : undefined,
       style: { width: w },
       zIndex: moving ? 10 : 0,
     };
+    flowCache.current.set(p.node.id, made);
+    return made;
   });
 
   const flowEdges: HoloFlowEdge[] = useMemo(
@@ -305,9 +345,11 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       const W = window.innerWidth, H = window.innerHeight - 160;
       const fit = Math.min(W / (maxX - minX + 160), H / (maxY - minY + 80));
       if (fit >= 0.62) return void rf.fitView({ padding: 0.2, maxZoom: 1.05, duration: 500 });
-      // Mapa grande: empezamos legibles junto a la raíz en vez de alejar hasta que no se lea
+      // Mapa grande: que se vean al menos todas las ramas principales, sin alejar hasta que no se lea
       const r = placedRef.current.find((p) => p.depth === 0);
-      const z = 0.72;
+      const tops = placedRef.current.filter((p) => p.depth <= 1);
+      const spanY = 2 * Math.max(200, ...tops.map((p) => Math.abs(p.y - (r?.y ?? 0)) + 60));
+      const z = Math.min(0.72, Math.max(0.6, Math.min(H / spanY, W / 1100)));
       if (r) void rf.setViewport({ x: W / 2 - (r.x + 140) * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z }, { duration: 500 });
     }, 60);
     return () => clearTimeout(t);
@@ -321,9 +363,9 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     pendingFocus.current = null;
     const w = nodeWidth(p.depth, p.node);
     const a = rf.flowToScreenPosition({ x: p.x, y: p.y });
-    const b = rf.flowToScreenPosition({ x: p.x + w, y: p.y + 60 });
+    const b = rf.flowToScreenPosition({ x: p.x + w, y: p.y + Math.min(sizeOf(p).h, 260) });
     const right = window.innerWidth - 40 - (inspectorOpen && selectedId && window.innerWidth > 860 ? 420 : 0);
-    if (a.x < 40 || b.x > right || a.y < 90 || b.y > window.innerHeight - 120) {
+    if (a.x < 40 || b.x > right || a.y < 90 || b.y > window.innerHeight - 100) {
       const z = rf.getZoom();
       void rf.setCenter(p.x + w / 2 + (window.innerWidth - 40 - right) / 2 / z, p.y + 30, { zoom: z, duration: 450 });
     }
@@ -357,12 +399,10 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       setSeed(null);
       typeAhead.current = "";
       pendingFocus.current = id;
-      if (view === "map") return setEditingId(id);
-      // en la lista el título se escribe en el panel
-      setInspectorOpen(true);
-      setFocusTitle(id);
+      fresh.current.add(id);
+      setEditingId(id);
     },
-    [view],
+    [],
   );
   const addChild = useCallback(
     (parentId: string) => {
@@ -411,10 +451,23 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       setSeed(null);
       const n = byId.get(id);
       if (n && n.title !== text) patchNode(id, { title: text }, `title-${id}`);
+      const isNew = fresh.current.delete(id);
+      if (after === "enter" && isNew && view === "list") {
+        // en la lista, Intro encadena pasos; con el título vacío se termina
+        if (text) after = "sibling";
+        else if (n && !n.videos.length && !n.notes) return removeNode(id);
+      }
+      if (after === "out") setTimeout(() => {
+        const parent = histRef.current.find((x) => x.id === id)?.parentId;
+        if (!parent) return;
+        update((prev) => moveNode(prev, id, parent, "after"));
+        if (text) setSelectedId(id);
+        else beginNew(id);
+      }, 0);
       if (after === "child") setTimeout(() => addChild(id), 0);
       if (after === "sibling") setTimeout(() => addSibling(id), 0);
     },
-    [byId, patchNode, addChild, addSibling],
+    [byId, patchNode, addChild, addSibling, removeNode, update, beginNew, view],
   );
 
   const toggleCollapse = useCallback(
@@ -507,48 +560,55 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     setSelectedId(node.id);
   }, [placed]);
 
+  /** Dónde caería según el puntero: centro del nodo = dentro; borde de arriba o de abajo = antes o después. */
+  const dropAt = useCallback(
+    (e: MouseEvent | TouchEvent | React.MouseEvent | React.TouchEvent, id: string): { id: string; at: DropAt } | null => {
+      const pt = "changedTouches" in e ? e.changedTouches[0] : e;
+      if (!pt) return null;
+      const { x, y } = rf.screenToFlowPosition({ x: pt.clientX, y: pt.clientY });
+      const blocked = descendants(histRef.current, id).add(id);
+      let best: { id: string; at: DropAt; d: number } | null = null;
+      for (const p of placedRef.current) {
+        const { w, h } = sizeOf(p);
+        // sobre su propio hueco no pasa nada
+        if (p.node.id === id && x > p.x - 20 && x < p.x + w + 20 && y > p.y && y < p.y + h) return null;
+        if (blocked.has(p.node.id) || x < p.x - 60 || x > p.x + w + 60) continue;
+        const d = y < p.y ? p.y - y : y > p.y + h ? y - p.y - h : 0;
+        if (d > 90 || (best && best.d <= d)) continue;
+        const edge = Math.min(h * 0.27, 22);
+        best = { id: p.node.id, d, at: p.depth === 0 ? "in" : y < p.y + edge ? "before" : y > p.y + h - edge ? "after" : "in" };
+      }
+      return best && { id: best.id, at: best.at };
+    },
+    [rf], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   const onNodeDrag: OnNodeDrag<HoloFlowNode> = useCallback(
-    (_, node) => {
+    (e, node) => {
       if (!dragStart.current) return;
       setDrag({ id: node.id, dx: node.position.x - dragStart.current.x, dy: node.position.y - dragStart.current.y });
-      const blocked = descendants(nodes, node.id);
-      const hit = rf
-        .getIntersectingNodes(node)
-        .filter((n) => n.id !== node.id && !blocked.has(n.id))
-        .sort((a, b) => Math.abs(a.position.y - node.position.y) - Math.abs(b.position.y - node.position.y))[0];
-      setDropId(hit?.id ?? null);
+      const next = dropAt(e, node.id);
+      setDrop((cur) => (cur?.id === next?.id && cur?.at === next?.at ? cur : next));
     },
-    [rf, nodes],
+    [dropAt],
   );
 
   const onNodeDragStop: OnNodeDrag<HoloFlowNode> = useCallback(
-    (_, node) => {
-      const target = dropId;
-      const me = byId.get(node.id);
+    (e, node) => {
+      const target = dragStart.current ? dropAt(e, node.id) : null;
       setDrag(null);
-      setDropId(null);
+      setDrop(null);
       dragStart.current = null;
-      if (!me) return;
-      if (target && target !== me.parentId) {
-        update((prev) => {
-          const without = prev.filter((x) => x.id !== me.id);
-          return [...without.map((x) => (x.id === target ? { ...x, collapsed: false } : x)), { ...me, parentId: target }];
-        });
-        return;
-      }
-      // reordenar entre hermanos según la altura soltada
-      const sibs = (kids.get(me.parentId) ?? []).filter((s) => s.id !== me.id);
-      const yOf = (id: string) => placed.find((p) => p.node.id === id)?.y ?? 0;
-      const before = sibs.find((s) => yOf(s.id) > node.position.y);
-      update((prev) => {
-        const without = prev.filter((x) => x.id !== me.id);
-        const i = before ? without.findIndex((x) => x.id === before.id) : without.findIndex((x) => x.id === sibs[sibs.length - 1]?.id) + 1;
-        if (i <= 0 && !before) return prev;
-        const out = [...without.slice(0, i), me, ...without.slice(i)];
-        return out.every((x, k) => x === prev[k]) ? prev : out;
-      });
+      pendingFocus.current = node.id;
+      if (target) return update((prev) => moveNode(prev, node.id, target.id, target.at));
+      // una rama principal soltada en el hueco del otro lado de la raíz se cambia de lado
+      const p = placedRef.current.find((x) => x.node.id === node.id);
+      const r = placedRef.current.find((x) => x.depth === 0);
+      if (!p || !r || p.depth !== 1) return;
+      const side = node.position.x + nodeWidth(1, p.node) / 2 < r.x + nodeWidth(0) / 2 ? "l" : "r";
+      if (side !== p.node.side) patchNode(node.id, { side });
     },
-    [dropId, byId, kids, placed, update],
+    [dropAt, update, patchNode],
   );
 
   /* ───────── teclado ───────── */
@@ -591,7 +651,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
         }
         return;
       }
-      const siblings = kids.get(sel.parentId) ?? [];
+      const siblings = (kids.get(sel.parentId) ?? []).filter((s) => s.side === sel.side);
       const idx = siblings.findIndex((s) => s.id === sel.id);
       const edits = ["Tab", "Enter", "F2", "Delete", "Backspace"].includes(e.key) || (e.key.length === 1 && e.key !== " ");
       if (readOnly && (edits || e.altKey)) return;
@@ -724,6 +784,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
 
   const sel = selectedId ? byId.get(selectedId) ?? null : null;
   const title = root?.title || "Sin título";
+  const panel = !readOnly && inspectorOpen && Boolean(sel) && !drag; // al arrastrar no puede tapar dónde soltar
   const playNode = playing ? byId.get(playing.nodeId) : null;
   const video = playNode?.videos.find((v) => v.id === playing!.videoId) ?? null;
   const setVideo = (nodeId: string, videoId: string, patch: Partial<VideoLink>) =>
@@ -772,7 +833,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
 
       <main className={`editor-root is-${view}`} style={{ ["--accent" as string]: category.color }} onClick={releaseFocus}>
         {view === "list" ? (
-          <Outline root={root} kids={kids} color={branchColor} mastery={mastery} selectedId={selectedId} onOpen={() => !readOnly && setInspectorOpen(true)} />
+          <Outline root={root} kids={kids} color={branchColor} mastery={mastery} selectedId={selectedId} editing={editingId ? { id: editingId, seed } : null} onOpen={() => !readOnly && setInspectorOpen(true)} />
         ) : (
         <ReactFlow<HoloFlowNode, HoloFlowEdge>
           nodes={flowNodes}
@@ -782,7 +843,9 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
           onNodesChange={onNodesChange}
           onNodeClick={(_, n) => {
             if (editingId && editingId !== n.id) setEditingId(null);
+            if (n.id !== selectedRef.current) pendingFocus.current = n.id;
             setSelectedId(n.id);
+            // si el panel lo va a tapar, el mapa se aparta
           }}
           onPaneClick={() => {
             setSelectedId(null);
@@ -814,14 +877,14 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
             position="bottom-right"
             nodeColor={(n) => (n.id === selectedId ? "#ffffff" : branchColor.get(n.id) ?? "#2a6e8f")}
             maskColor="rgba(2, 10, 18, 0.6)"
-            style={{ width: 160, height: 100, marginRight: inspectorOpen && sel ? 430 : 16 }}
+            style={{ width: 160, height: 100, marginRight: panel ? 430 : 16 }}
           />
           <Controls showInteractive={false} position="bottom-left" />
         </ReactFlow>
         )}
       </main>
 
-      <div className="tool-dock hud-panel" role="toolbar" aria-label="Herramientas del esquema" onClick={releaseFocus}>
+      <div className={`tool-dock hud-panel ${panel ? "with-panel" : ""}`} role="toolbar" aria-label="Herramientas del esquema" onClick={releaseFocus}>
         {!readOnly && (
           <>
             <button className="btn icon ghost" disabled={!sel} onClick={() => sel && addChild(sel.id)} title="Añadir dentro (Tab)" aria-label="Añadir un nodo dentro">
@@ -875,10 +938,13 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       {menu && (
         <>
           <div className="menu-shade" onClick={() => setMenu(false)} />
-          <div className="menu" role="menu" aria-label="Más opciones">
+          <div className={`menu ${panel ? "with-panel" : ""}`} role="menu" aria-label="Más opciones">
             <button role="menuitem" autoFocus onClick={pick(() => setDialog("share"))}><Share /> Compartir</button>
             <button role="menuitem" onClick={pick(() => setDialog("history"))}><Restore /> Versiones anteriores</button>
             <button role="menuitem" onClick={pick(() => setDialog("import"))}><Upload /> Importar dentro de este</button>
+            {view === "map" && (kids.get(root.id)?.length ?? 0) > 1 && (
+              <button role="menuitem" onClick={pick(() => update((prev) => settleBranches(prev, { rebalance: measured.current })))}><Center /> Equilibrar los dos lados</button>
+            )}
             <button role="menuitem" onClick={pick(() => download(fileName(title, "xmind"), exportXmind(nodes), "application/octet-stream"))}><Download /> Descargar para XMind</button>
             <button role="menuitem" onClick={pick(() => download(fileName(title, "md"), exportMarkdown(nodes), "text/markdown;charset=utf-8"))}><Download /> Descargar en Markdown</button>
             <button role="menuitem" onClick={pick(() => setDialog("help"))}><span className="menu-q">?</span> Atajos y trucos</button>
@@ -905,7 +971,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       )}
 
       <AnimatePresence>
-        {!readOnly && inspectorOpen && sel && (
+        {panel && sel && (
           <Inspector
             key="inspector"
             node={sel}
@@ -916,7 +982,6 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
             onPlay={(v) => setPlaying({ nodeId: sel.id, videoId: v.id })}
             onDelete={() => removeNode(sel.id)}
             onClose={() => setInspectorOpen(false)}
-            focusTitle={focusTitle}
             onConnect={() =>
               openPalette({
                 exclude: sel.id,

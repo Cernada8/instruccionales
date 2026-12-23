@@ -9,7 +9,7 @@ import VideoChip from "@/components/ui/VideoChip";
 import { getCategory, tagColor, TAGS } from "@/lib/categories";
 import { useHud } from "@/lib/hud-store";
 import { activeSchemas, grade, useLibrary } from "@/lib/library";
-import { buildSession, INTERVALS, mastery, MASTERY_LABEL, type Card, type Grade } from "@/lib/study";
+import { buildSession, INTERVALS, mastery, nextStage, MASTERY_LABEL, type Card, type Grade } from "@/lib/study";
 import type { VideoLink } from "@/lib/types";
 import { dialogOpen, nodeHref } from "@/lib/ui-store";
 
@@ -142,17 +142,22 @@ function Review() {
             <div className="study-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={total - queue!.length} aria-label="Progreso del repaso">
               <i style={{ width: `${((total - queue!.length) / Math.max(1, total)) * 100}%` }} />
             </div>
-            <p className="study-path">{card.path.join(" › ")}</p>
+            <p className="study-path">{(card.cue.length ? card.path.slice(0, -1) : card.path).join(" › ")}</p>
             <h1 ref={heading} tabIndex={-1}>
-              {card.title}
+              {card.cue.length ? card.path.at(-1) : card.title}
             </h1>
             <p className="study-meta">
               {reviews[card.key] ? MASTERY_LABEL[mastery(reviews[card.key])] : "Nueva"}
-              {card.answer.length > 1 && !open && `, ${card.answer.length} pasos`}
+              {card.answer.length > 1 && !open && `, ${card.answer.length} pasos${card.cue.length ? " más" : ""}`}
             </p>
 
-            {shown === 0 && !open && <p className="study-ask">Repásalo mentalmente antes de mirar: ¿qué haces primero?</p>}
-            <ol className="study-steps" aria-live="polite">
+            <ol className={`study-steps ${card.cue.length ? "is-cue" : ""}`}>
+              {card.cue.map((t, i) => (
+                <li key={i}>{t}</li>
+              ))}
+            </ol>
+            {shown === 0 && !open && <p className="study-ask">{card.cue.length ? "¿Cómo sigue? Repásalo mentalmente antes de mirar." : "Repásalo mentalmente antes de mirar: ¿qué haces primero?"}</p>}
+            <ol className="study-steps" aria-live="polite" style={{ counterReset: `s ${card.cue.length}` }}>
               {card.answer.slice(0, shown).map((a, i) => (
                 <li key={i}>
                   {a.text}
@@ -177,7 +182,7 @@ function Review() {
               {!open ? (
                 <>
                   <button className="btn primary" onClick={() => setShown((n) => n + 1)}>
-                    {shown === 0 ? (card.answer.length > 1 ? "Ver el primer paso" : "Ver la respuesta") : "Siguiente paso"}
+                    {shown === 0 ? (card.answer.length > 1 ? (card.cue.length ? "Ver el siguiente paso" : "Ver el primer paso") : "Ver la respuesta") : "Siguiente paso"}
                   </button>
                   {card.answer.length - shown > 1 && (
                     <button className="btn ghost" onClick={() => setShown(card.answer.length)}>
@@ -188,8 +193,7 @@ function Review() {
               ) : (
                 <div className="grades" role="group" aria-label="¿Te sale?">
                   {GRADES.map((g) => {
-                    const r = reviews[card.key];
-                    const stage = g.id === "no" ? 0 : g.id === "dudas" ? Math.max(1, r?.stage ?? 0) : r ? Math.min(INTERVALS.length - 1, r.stage + 1) : 2;
+                    const stage = nextStage(reviews[card.key], g.id);
                     return (
                       <button key={g.id} className={`grade is-${g.id}`} onClick={() => answer(g.id)}>
                         <strong>{g.label}</strong>

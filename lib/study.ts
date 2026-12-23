@@ -1,5 +1,5 @@
 import type { CategoryId, Review, Schema, TreeNode, VideoLink } from "./types";
-import { childrenMap, isStepList, stepsOf } from "./tree";
+import { childrenMap, isGeneric, isStepList, labelOf, stepsOf } from "./tree";
 
 /** Días hasta el siguiente repaso según la fase en la que está la técnica. */
 export const INTERVALS = [0, 1, 3, 7, 16, 35, 80, 180] as const;
@@ -17,37 +17,50 @@ export interface Card {
   schemaTitle: string;
   path: string[];
   title: string;
+  /** pasos que se enseñan ya en la pregunta cuando la técnica no tiene nombre ("Opción 2") */
+  cue: string[];
   /** lo que hay que recordar, en orden */
   answer: { text: string; tag?: TreeNode["tag"] }[];
   videos: VideoLink[];
 }
 
+const linesOf = (notes: string) => (isStepList(notes) ? stepsOf(notes) : notes.split("\n").map((l) => l.trim()).filter(Boolean));
+
+/** Los primeros pasos justos para saber cuál de las opciones hermanas es, dejando algo que recordar. */
+function cueFor(n: TreeNode, siblings: TreeNode[]): string[] {
+  const steps = linesOf(n.notes);
+  const others = siblings.filter((s) => s.id !== n.id).map((s) => linesOf(s.notes));
+  let k = 1;
+  while (k < steps.length - 1 && others.some((o) => steps.slice(0, k).every((t, i) => t.toLowerCase() === o[i]?.toLowerCase()))) k++;
+  return steps.length > 1 ? steps.slice(0, k) : [];
+}
+
 /**
  * Qué nodos son "una técnica que se puede preguntar": los que tienen notas, los que
- * agrupan pasos sueltos y las hojas que solo tienen un vídeo.
+ * agrupan pasos y las hojas que solo tienen un vídeo. Un paso con detalles propios
+ * se pregunta aparte, pero sigue contando como paso de su técnica.
  */
 export function cardsOf(schema: Pick<Schema, "id" | "category" | "title" | "nodes">): Card[] {
   const kids = childrenMap(schema.nodes);
   const out: Card[] = [];
-  const isPlainLeaf = (n: TreeNode) => !kids.get(n.id)?.length && !n.notes.trim();
+  const isLeaf = (n: TreeNode) => !kids.get(n.id)?.length;
+  const isPlain = (n: TreeNode) => isLeaf(n) && !n.notes.trim();
 
-  const walk = (n: TreeNode, path: string[]) => {
+  const walk = (n: TreeNode, path: string[], siblings: TreeNode[]) => {
     const ch = kids.get(n.id) ?? [];
     const notes = n.notes.trim();
-    const answer: Card["answer"] = [];
+    const answer: Card["answer"] = notes ? linesOf(notes).map((text) => ({ text })) : [];
     const videos = [...n.videos];
-    if (notes) {
-      (isStepList(notes) ? stepsOf(notes) : notes.split("\n").map((l) => l.trim()).filter(Boolean)).forEach((text) => answer.push({ text }));
-    }
-    const groupsSteps = ch.length > 0 && ch.every(isPlainLeaf);
-    if (groupsSteps) {
+    const groups = n.parentId !== null && ch.some((c) => !isGeneric(c)) && (ch.some((c) => isPlain(c) || c.tag === "paso") || (ch.length > 1 && ch.every(isLeaf)));
+    if (groups)
       ch.forEach((c) => {
-        if (c.title.trim()) answer.push({ text: c.title, tag: c.tag });
-        videos.push(...c.videos);
+        if (c.title.trim()) answer.push({ text: labelOf(c), tag: c.tag });
+        if (isPlain(c)) videos.push(...c.videos);
       });
-    }
     const loneVideo = !ch.length && !notes && n.videos.length > 0;
-    if (n.parentId !== null && n.title.trim() && (answer.length > 0 || loneVideo)) {
+    const generic = isGeneric(n);
+    if (n.parentId !== null && (answer.length > 0 || loneVideo) && (!generic || notes)) {
+      const cue = generic ? cueFor(n, siblings) : [];
       out.push({
         key: reviewKey(schema.id, n.id),
         schemaId: schema.id,
@@ -55,16 +68,15 @@ export function cardsOf(schema: Pick<Schema, "id" | "category" | "title" | "node
         category: schema.category,
         schemaTitle: schema.title,
         path,
-        title: n.title,
-        answer,
+        title: n.title.trim() || "Sin título",
+        cue,
+        answer: answer.slice(cue.length),
         videos,
       });
     }
-    const next = [...path, n.title];
-    // si agrupa pasos, sus hijos ya son la respuesta: no se preguntan aparte
-    if (!groupsSteps || n.parentId === null) ch.forEach((c) => walk(c, next));
+    ch.forEach((c) => !(groups && isPlain(c)) && walk(c, [...path, n.title], ch));
   };
-  kids.get(null)?.forEach((r) => walk(r, []));
+  kids.get(null)?.forEach((r) => walk(r, [], []));
   return out;
 }
 
@@ -77,10 +89,16 @@ function dueInDays(now: Date, days: number): Date {
   return d;
 }
 
+/** "Con dudas" baja un escalón: si no, una técnica olvidada seguiría meses sin salir. */
+export function nextStage(prev: Review | undefined, grade: Grade): number {
+  const cur = prev?.stage ?? 0;
+  if (grade === "no") return 0;
+  if (grade === "dudas") return Math.max(1, cur - 1);
+  return prev ? Math.min(INTERVALS.length - 1, cur + 1) : 2;
+}
+
 export function schedule(prev: Review | undefined, card: Pick<Card, "schemaId" | "nodeId">, grade: Grade, now = new Date()): Review {
-  const stage0 = prev?.stage ?? 0;
-  const isNew = !prev;
-  const stage = grade === "no" ? 0 : grade === "dudas" ? Math.max(1, stage0) : isNew ? 2 : Math.min(INTERVALS.length - 1, stage0 + 1);
+  const stage = nextStage(prev, grade);
   return {
     schema_id: card.schemaId,
     node_id: card.nodeId,

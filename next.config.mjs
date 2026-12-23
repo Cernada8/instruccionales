@@ -18,7 +18,7 @@ const csp = [
   "img-src 'self' data: blob: https://i.ytimg.com",
   "font-src 'self' data:",
   `connect-src 'self'${supabase ? ` ${supabase}` : ""}${isDev ? " ws:" : ""}`,
-  "frame-src https://www.youtube-nocookie.com https://player.bilibili.com https://player.vimeo.com",
+  "frame-src https://www.youtube-nocookie.com https://player.bilibili.com https://player.vimeo.com https://streamable.com",
   "media-src 'self' https: blob:",
   "worker-src 'self' blob:",
   "object-src 'none'",

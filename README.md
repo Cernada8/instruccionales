@@ -21,7 +21,7 @@ En cada categoría → **Importar .xmind** (admite varios archivos a la vez, y t
 - **Conecta con**: enlaza una técnica con la que sigue, aunque esté en otro esquema.
 - **Compartir**: enlace de solo lectura; quien lo abra puede copiárselo a su laboratorio.
 - **Versiones anteriores**, **papelera** de 30 días y **copia de seguridad** en un archivo (en Tu cuenta).
-- **Sin conexión**: se abre y se edita lo que ya estaba en el dispositivo; los cambios se suben al volver internet.
+- **Sin conexión**: se abre y se edita lo que ya estaba en el dispositivo; los cambios se suben al volver internet. Si editas en dos dispositivos se juntan solos; solo pregunta si cambiaste lo mismo en los dos.
 - Se puede instalar como app desde el menú del navegador.
 
 ## Editor
@@ -35,12 +35,12 @@ En cada categoría → **Importar .xmind** (admite varios archivos a la vez, y t
 | Plegar rama | `Espacio` o el botón **–** |
 | Borrar rama | `Supr` |
 | Deshacer / rehacer | `Ctrl/Cmd+Z` · `Ctrl/Cmd+Shift+Z` |
-| Mover nodos | arrastrar sobre otro (cambia de padre) o arriba/abajo (reordena) |
+| Mover nodos | soltar en el centro de otro (dentro) o entre dos (ordena); en el móvil, tocar antes para seleccionar |
 | Subir o bajar un nodo | `Alt+↑` / `Alt+↓` |
 | Copiar, cortar, pegar, duplicar ramas | `Ctrl/Cmd+C`, `X`, `V`, `D` |
 | Ayuda | `?` |
 
-Vídeos: YouTube, Bilibili (incluida la parte `?p=`), Vimeo y .mp4, con minuto de inicio y de fin (se repite en bucle). En YouTube, además, cámara lenta y crear un nodo en el momento exacto.
+Vídeos: YouTube, Bilibili (incluida la parte `?p=`), Vimeo, Streamable y .mp4, con minuto de inicio y de fin (se repite en bucle). En YouTube, además, cámara lenta y crear un nodo en el momento exacto.
 
 ## Desarrollo
 

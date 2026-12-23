@@ -639,3 +639,19 @@ span.ocaret { cursor: default; }
 
 .tool-dock.hud-panel { background: #061d21; }
 @media (max-width: 860px) { .home h1 { text-shadow: 0 0 14px #020c10, 0 0 30px #020c10; } }
+
+/* soltar entre dos nodos: una línea enseña el hueco */
+.drop-before::before, .drop-after::before { content: ""; position: absolute; left: -6px; right: -6px; height: 4px; background: var(--amber); z-index: 5; }
+.drop-before::before { top: -13px; }
+.drop-after::before { bottom: -13px; }
+.edit-wrap { display: grid; gap: 8px; padding: 2px 0 6px; }
+.edit-wrap .hnode-edit { font-size: 17px; background: rgba(2, 12, 16, 0.7); border: 1px solid var(--c); padding: 9px 11px; width: 100%; }
+.edit-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.edit-bar button { min-height: 40px; padding: 0 14px; font-size: 15px; background: color-mix(in srgb, var(--c) 14%, #06181b); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); cursor: pointer; }
+.hint { color: var(--mist); font-size: 13.5px; line-height: 1.4; }
+.study-steps.is-cue li { color: #cfe6e2; animation: none; }
+@media (min-width: 861px) {
+  .tool-dock.with-panel, .menu.with-panel { left: max(calc(50% - 205px), 300px); }
+}
+
+.orow { scroll-margin: 96px 0 120px; }

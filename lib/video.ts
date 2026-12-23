@@ -1,4 +1,4 @@
-export type VideoProvider = "youtube" | "bilibili" | "vimeo" | "file" | "link";
+export type VideoProvider = "youtube" | "bilibili" | "vimeo" | "streamable" | "file" | "link";
 
 export interface ParsedVideo {
   provider: VideoProvider;
@@ -77,6 +77,10 @@ export function parseVideo(url: string): ParsedVideo {
     const id = u.pathname.match(/\/(\d+)/)?.[1] ?? "";
     if (VIMEO_ID.test(id)) return { provider: "vimeo", id, start };
   }
+  if (host === "streamable.com") {
+    const id = u.pathname.match(/^\/(?:[eos]\/)?([a-z0-9]{4,12})\/?$/i)?.[1];
+    if (id) return { provider: "streamable", id, start };
+  }
   if (/\.(mp4|webm|mov|m4v)$/i.test(u.pathname)) return { provider: "file", start };
   return { provider: "link", start };
 }
@@ -91,6 +95,8 @@ export function embedUrl(url: string, startOverride?: number): string | null {
       return `https://player.bilibili.com/player.html?bvid=${p.id}&p=${p.page ?? 1}&t=${start}&autoplay=1&high_quality=1&danmaku=0`;
     case "vimeo":
       return `https://player.vimeo.com/video/${p.id}?autoplay=1#t=${start}s`;
+    case "streamable":
+      return `https://streamable.com/e/${p.id}?autoplay=1${start ? `&t=${start}` : ""}`;
     case "file":
       return safeUrl(url);
     default:
@@ -108,6 +114,7 @@ export const providerName: Record<VideoProvider, string> = {
   youtube: "YouTube",
   bilibili: "Bilibili",
   vimeo: "Vimeo",
+  streamable: "Streamable",
   file: "Vídeo",
   link: "Enlace",
 };

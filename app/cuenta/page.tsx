@@ -7,7 +7,7 @@ import { Download, Trash, Upload } from "@/components/ui/icons";
 import { getCategory } from "@/lib/categories";
 import { download } from "@/lib/download";
 import { useHud } from "@/lib/hud-store";
-import { destroy, flushDrafts, forgetDevice, makeBackup, restoreBackup, trash, TRASH_DAYS, useLibrary } from "@/lib/library";
+import { destroy, flushDrafts, forgetDevice, makeBackup, restoreBackup, trash, TRASH_DAYS, unsentReviews, useLibrary } from "@/lib/library";
 import { deleteMyAccount, friendlyError, isCloud, supabase } from "@/lib/repo";
 import { flushAll, resetSavers } from "@/lib/saver";
 import { toast } from "@/lib/ui-store";
@@ -44,7 +44,7 @@ export default function AccountPage() {
 
   const logout = async (force = false) => {
     await flushAll();
-    if (!force && (await flushDrafts())) return setAsk("logout");
+    if (!force && ((await flushDrafts()) || (await unsentReviews()))) return setAsk("logout");
     await forgetDevice();
     resetSavers();
     await supabase().auth.signOut({ scope: "local" });
@@ -165,7 +165,7 @@ export default function AccountPage() {
       )}
       {ask === "logout" && (
         <Dialog title="Hay cambios sin subir" onClose={() => setAsk(null)}>
-          <p>No se han podido guardar en la nube tus últimos cambios. Si sales ahora, se pierden.</p>
+          <p>No se han podido guardar en la nube tus últimos cambios o repasos. Si sales ahora, se pierden.</p>
           <div className="modal-actions">
             <button className="btn danger" onClick={() => void logout(true)}>
               Salir y perderlos

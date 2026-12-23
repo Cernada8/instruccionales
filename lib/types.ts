@@ -28,6 +28,9 @@ export interface TreeNode {
   videos: VideoLink[];
   links?: NodeLink[];
   collapsed?: boolean;
+  /** solo en las ramas principales: lado del mapa y color, para que no cambien solos */
+  side?: "l" | "r";
+  color?: number;
 }
 
 export interface Schema {

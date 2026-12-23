@@ -154,35 +154,10 @@ export function layoutTree(nodes: TreeNode[], measured: Map<string, Size>): Plac
   // Raíz y reparto de sus ramas entre los dos lados
   const rootSize = sizeOf(root, 0);
   const kids = root.collapsed ? [] : map.get(root.id) ?? [];
-  let right: TreeNode[] = kids;
-  let left: TreeNode[] = [];
-  if (kids.length > 1) {
-    // Elige qué ramas van a cada lado para que las dos columnas midan lo más parecido posible
-    // (mantiene el orden original dentro de cada lado).
-    const hs = kids.map((k) => subtreeH.get(k.id)! + V_GAP);
-    let bestMask = 0;
-    let best = Infinity;
-    if (kids.length <= 14) {
-      const full = 1 << kids.length;
-      for (let mask = 1; mask < full - 1; mask++) {
-        if (!(mask & 1)) continue; // la primera rama siempre a la derecha
-        let r = 0, l = 0;
-        for (let i = 0; i < kids.length; i++) (mask >> i) & 1 ? (r += hs[i]) : (l += hs[i]);
-        const score = Math.max(r, l) + Math.abs(r - l) * 0.01;
-        if (score < best - 0.5) {
-          best = score;
-          bestMask = mask;
-        }
-      }
-    } else {
-      let r = 0, l = 0;
-      kids.map((_, i) => i).sort((x, y) => hs[y] - hs[x]).forEach((i) => {
-        if (r <= l) { r += hs[i]; bestMask |= 1 << i; } else l += hs[i];
-      });
-    }
-    right = kids.filter((_, i) => (bestMask >> i) & 1);
-    left = kids.filter((_, i) => !((bestMask >> i) & 1));
-  }
+  const sides = kids.every((k) => k.side) ? null : splitSides(kids, (k) => subtreeH.get(k.id)! + V_GAP);
+  const isLeft = (k: TreeNode, i: number) => (sides ? sides[i] : k.side) === "l";
+  const right = kids.filter((k, i) => !isLeft(k, i));
+  const left = kids.filter(isLeft);
   const blockH = Math.max(rootSize.h, stackH(right), stackH(left));
   const rootY = blockH / 2 - rootSize.h / 2;
   out.push({ node: root, x: 0, y: rootY, depth: 0, side: "root", hiddenChildren: root.collapsed ? descendantsFrom(map, root.id) : 0 });
@@ -198,6 +173,81 @@ export function layoutTree(nodes: TreeNode[], measured: Map<string, Size>): Plac
     cursor += subtreeH.get(k.id)! + V_GAP;
   }
   return out;
+}
+
+/** Reparto inicial: las dos columnas quedan lo más parecidas posible y la primera rama va a la derecha. */
+function splitSides(kids: TreeNode[], height: (n: TreeNode) => number): ("l" | "r")[] {
+  if (kids.length < 2) return kids.map(() => "r");
+  const hs = kids.map(height);
+  let bestMask = 0;
+  if (kids.length <= 14) {
+    let best = Infinity;
+    const full = 1 << kids.length;
+    for (let mask = 1; mask < full - 1; mask += 2) {
+      let r = 0, l = 0;
+      for (let i = 0; i < kids.length; i++) (mask >> i) & 1 ? (r += hs[i]) : (l += hs[i]);
+      const score = Math.max(r, l) + Math.abs(r - l) * 0.01;
+      if (score < best - 0.5) {
+        best = score;
+        bestMask = mask;
+      }
+    }
+    return kids.map((_, i) => ((bestMask >> i) & 1 ? "r" : "l"));
+  }
+  const out: ("l" | "r")[] = kids.map(() => "l");
+  let r = 0, l = 0;
+  kids.map((_, i) => i).sort((x, y) => hs[y] - hs[x]).forEach((i) => {
+    if (r <= l) { r += hs[i]; out[i] = "r"; } else l += hs[i];
+  });
+  return out;
+}
+
+export const COLORS = 8;
+/**
+ * Cada rama principal se queda para siempre con su lado y su color. Aquí solo se reparten
+ * las que aún no los tienen; las demás no se mueven, salvo que un lado se quede vacío.
+ */
+export function settleBranches(nodes: TreeNode[], opts: { rebalance?: Map<string, Size> } = {}): TreeNode[] {
+  const root = getRoot(nodes);
+  if (!root) return nodes;
+  const map = childrenMap(nodes);
+  const kids = map.get(root.id) ?? [];
+  const height = (n: TreeNode, d = 1): number => {
+    const ch = n.collapsed ? [] : map.get(n.id) ?? [];
+    return Math.max(opts.rebalance?.get(n.id)?.h ?? estimateHeight(n, d), ch.reduce((a, k) => a + height(k, d + 1), 0) + V_GAP * Math.max(0, ch.length - 1));
+  };
+  const side = new Map<string, "l" | "r">();
+  if (opts.rebalance || kids.every((k) => !k.side)) splitSides(kids, (k) => height(k) + V_GAP).forEach((v, i) => side.set(kids[i].id, v));
+  else {
+    kids.forEach((k) => k.side && side.set(k.id, k.side));
+    const sum = (v: "l" | "r") => kids.reduce((a, k) => a + (side.get(k.id) === v ? height(k) + V_GAP : 0), 0);
+    kids.forEach((k) => side.has(k.id) || side.set(k.id, sum("r") <= sum("l") ? "r" : "l"));
+    if (kids.length > 1 && new Set(side.values()).size === 1) side.set(kids[kids.length - 1].id, side.get(kids[0].id) === "r" ? "l" : "r");
+  }
+  const used = Array.from({ length: COLORS }, (_, c) => kids.filter((k) => k.color === c).length);
+  const color = new Map<string, number>();
+  for (const k of kids) {
+    let c = k.color ?? -1;
+    if (c < 0) used[(c = used.indexOf(Math.min(...used)))]++;
+    color.set(k.id, c);
+  }
+  let changed = false;
+  const out = nodes.map((n) => {
+    const s = side.get(n.id), c = color.get(n.id);
+    if (n.side === s && n.color === c) return n;
+    changed = true;
+    const { side: _s, color: _c, ...rest } = n;
+    return s ? { ...rest, side: s, color: c } : rest;
+  });
+  return changed ? out : nodes;
+}
+
+/** Lo que se ve de un nodo: "Opción 2" no dice nada, así que se añade su primer paso. */
+export const isGeneric = (n: Pick<TreeNode, "title">) => /^(opci[oó]n \d+|sin t[ií]tulo)?$/i.test(n.title.trim());
+export function labelOf(n: Pick<TreeNode, "title" | "notes">): string {
+  const title = n.title.trim() || "Sin título";
+  const first = isGeneric(n) ? stepsOf(n.notes)[0] : undefined;
+  return first ? `${title}: ${first}` : title;
 }
 
 function descendantsFrom(map: Map<string | null, TreeNode[]>, id: string): number {
@@ -401,6 +451,8 @@ export function sanitizeNode(n: TreeNode): TreeNode {
         ...(clampTime(v.end) > clampTime(v.start) ? { end: clampTime(v.end) } : {}),
       })),
     ...(links.length ? { links } : {}),
+    ...(n.side === "l" || n.side === "r" ? { side: n.side } : {}),
+    ...(Number.isInteger(n.color) && n.color! >= 0 && n.color! < COLORS ? { color: n.color } : {}),
   };
 }
 
@@ -425,17 +477,34 @@ export function cloneBranch(nodes: TreeNode[], rootId: string, parentId: string 
   const remap = new Map([...ids].map((id) => [id, uid()]));
   return nodes
     .filter((n) => ids.has(n.id))
-    .map((n) => ({ ...n, id: remap.get(n.id)!, parentId: n.id === rootId ? parentId : remap.get(n.parentId!)!, videos: n.videos.map((v) => ({ ...v, id: uid() })) }));
+    .map(({ side: _s, color: _c, ...n }) => ({ ...n, id: remap.get(n.id)!, parentId: n.id === rootId ? parentId : remap.get(n.parentId!)!, videos: n.videos.map((v) => ({ ...v, id: uid() })) }));
 }
 
 /** Mueve un nodo un puesto arriba (-1) o abajo (+1) entre sus hermanos. */
 export function moveAmongSiblings(nodes: TreeNode[], id: string, dir: -1 | 1): TreeNode[] {
   const me = nodes.find((n) => n.id === id);
   if (!me?.parentId) return nodes;
-  const sibs = nodes.filter((n) => n.parentId === me.parentId);
+  const sibs = nodes.filter((n) => n.parentId === me.parentId && n.side === me.side);
   const other = sibs[sibs.indexOf(me) + dir];
   if (!other) return nodes;
   return nodes.map((n) => (n === me ? other : n === other ? me : n));
+}
+
+/** Coloca un nodo (con su rama) dentro, antes o después de otro. */
+export function moveNode(nodes: TreeNode[], id: string, target: string, where: "in" | "before" | "after"): TreeNode[] {
+  const me = nodes.find((n) => n.id === id);
+  const t = nodes.find((n) => n.id === target);
+  if (!me?.parentId || !t || t.id === id || descendants(nodes, id).has(target)) return nodes;
+  if (where === "in" || !t.parentId) {
+    if (me.parentId === t.id) return nodes;
+    return [...nodes.filter((n) => n.id !== id).map((n) => (n.id === target && n.collapsed ? { ...n, collapsed: false } : n)), { ...me, parentId: t.id, side: undefined, color: undefined }];
+  }
+  const moved: TreeNode = { ...me, parentId: t.parentId, side: t.side, color: me.parentId === t.parentId ? me.color : undefined };
+  const rest = nodes.filter((n) => n.id !== id);
+  const i = rest.findIndex((n) => n.id === target) + (where === "after" ? 1 : 0);
+  const out = [...rest.slice(0, i), moved, ...rest.slice(i)];
+  const order = (l: TreeNode[]) => l.filter((n) => n.parentId === t.parentId).map((n) => n.id + n.side).join();
+  return order(out) === order(nodes) ? nodes : out;
 }
 
 export function pathOf(byId: Map<string, TreeNode>, id: string): TreeNode[] {
