@@ -12,7 +12,7 @@ import {
 } from "@xyflow/react";
 import { AnimatePresence } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ImportModal from "@/components/ui/ImportModal";
 import TopBar from "@/components/ui/TopBar";
 import { Brain, Center, Child, Download, Fold, List, Map_, More, Panel, Redo, Restore, Share, Sibling, Trash, Undo, Unfold, Upload } from "@/components/ui/icons";
@@ -81,10 +81,19 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   const histRef = useRef(nodes);
   histRef.current = nodes;
   const [description, setDescription] = useState(schema.description);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Selección y edición viven también en refs: una tecla que llega antes de repintar tiene que ver ya el estado nuevo
+  const [selectedId, paintSelected] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
-  selectedRef.current = selectedId;
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const setSelectedId = useCallback((v: string | null | ((cur: string | null) => string | null)) => {
+    selectedRef.current = typeof v === "function" ? v(selectedRef.current) : v;
+    paintSelected(selectedRef.current);
+  }, []);
+  const [editingId, paintEditing] = useState<string | null>(null);
+  const editingRef = useRef<string | null>(null);
+  const setEditingId = useCallback((v: string | null) => {
+    editingRef.current = v;
+    paintEditing(v);
+  }, []);
   const [seed, setSeed] = useState<string | null>(null);
   const [view, setView] = useState<"map" | "list">(() => {
     const saved = localStorage.getItem(VIEW_KEY);
@@ -108,7 +117,9 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   const measured = useRef(new Map<string, Size>());
   const pendingFocus = useRef<string | null>(null);
   const firstFit = useRef(false);
-  const typeAhead = useRef("");
+  /** teclas pulsadas mientras el campo del nodo nuevo aún no está listo: se aplican en orden, sin perder ninguna */
+  const keys = useRef<string[]>([]);
+  const drain = useRef<(() => void) | null>(null);
 
   const root = getRoot(nodes);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
@@ -397,7 +408,6 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     (id: string) => {
       setSelectedId(id);
       setSeed(null);
-      typeAhead.current = "";
       pendingFocus.current = id;
       fresh.current.add(id);
       setEditingId(id);
@@ -457,15 +467,26 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
         if (text) after = "sibling";
         else if (n && !n.videos.length && !n.notes) return removeNode(id);
       }
-      if (after === "out") setTimeout(() => {
-        const parent = histRef.current.find((x) => x.id === id)?.parentId;
-        if (!parent) return;
-        update((prev) => moveNode(prev, id, parent, "after"));
-        if (text) setSelectedId(id);
-        else beginNew(id);
-      }, 0);
-      if (after === "child") setTimeout(() => addChild(id), 0);
-      if (after === "sibling") setTimeout(() => addSibling(id), 0);
+      if (after === "out") {
+        const parent = n?.parentId;
+        if (parent) {
+          update((prev) => moveNode(prev, id, parent, "after"));
+          if (text) setSelectedId(id);
+          else beginNew(id);
+        }
+      } else if (after === "child") addChild(id);
+      else if (after === "sibling") addSibling(id);
+      // lo que se tecleó después de confirmar
+      while (keys.current.length && !editingRef.current) {
+        const key = keys.current.shift()!;
+        if (key === "\t") addChild(id);
+        else if (key === "\n") addSibling(id);
+        else if (key !== "\b") {
+          setSelectedId(id);
+          setSeed(key);
+          setEditingId(id);
+        }
+      }
     },
     [byId, patchNode, addChild, addSibling, removeNode, update, beginNew, view],
   );
@@ -535,6 +556,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       },
       commitTitle: (...a) => opsRef.current.commitTitle(...a),
       cancelEdit: () => {
+        keys.current = [];
         setEditingId(null);
         setSeed(null);
       },
@@ -543,10 +565,12 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       toggleCollapse: (id) => opsRef.current.toggleCollapse(id),
       play: (nodeId, videoId) => setPlaying({ nodeId, videoId }),
       openLink: (l) => opsRef.current.openLink(l),
-      takeTypeAhead: () => {
-        const t = typeAhead.current;
-        typeAhead.current = "";
-        return t;
+      nextKey: () => keys.current.shift(),
+      onKeys: (fn) => {
+        drain.current = fn;
+        return () => {
+          if (drain.current === fn) drain.current = null;
+        };
       },
     }),
     [],
@@ -612,7 +636,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   );
 
   /* ───────── teclado ───────── */
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialogOpen()) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -630,9 +654,12 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
         redo();
         return;
       }
-      if (editingId && !isTyping(e.target) && e.key.length === 1 && !mod) {
+      if (editingRef.current && !isTyping(e.target) && !mod) {
+        const key = e.key.length === 1 ? e.key : ({ Tab: "\t", Enter: "\n", Backspace: "\b" } as Record<string, string>)[e.key];
+        if (key === undefined) return;
         e.preventDefault();
-        typeAhead.current += e.key;
+        keys.current.push(key);
+        drain.current?.();
         return;
       }
       // con el foco en un botón o enlace, las teclas son suyas
@@ -642,7 +669,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
         setDialog("help");
         return;
       }
-      const sel = selectedId ? byId.get(selectedId) : null;
+      const sel = selectedRef.current ? byId.get(selectedRef.current) : null;
 
       if (!sel) {
         if (["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Enter"].includes(e.key) && root) {

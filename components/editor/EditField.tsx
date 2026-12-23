@@ -16,34 +16,52 @@ export default function EditField({ id, initial, seed, bar }: { id: string; init
     el.style.height = el.scrollHeight + "px";
   };
   useLayoutEffect(fit, [value]);
+  const finish = (after: AfterEdit) => {
+    if (done.current) return;
+    done.current = true;
+    // del propio campo: el estado de React puede ir una tecla por detrás
+    api.commitTitle(id, (ref.current?.value ?? value).trim(), after);
+  };
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+  const untouched = useRef(seed === null);
+
   useEffect(() => {
-    // React Flow oculta el nodo hasta medirlo: reintenta el foco unos frames
+    const drain = () => {
+      const el = ref.current;
+      while (el && !done.current) {
+        const key = api.nextKey();
+        if (key === undefined) return;
+        if (key === "\t") return finishRef.current("child");
+        if (key === "\n") return finishRef.current("enter");
+        const cur = untouched.current ? "" : el.value;
+        untouched.current = false;
+        const v = key === "\b" ? cur.slice(0, -1) : cur + key;
+        el.value = v;
+        el.setSelectionRange(v.length, v.length);
+        setValue(v);
+      }
+    };
+    const stop = api.onKeys(drain);
+    // React Flow puede ocultar el nodo hasta medirlo: se reintenta el foco unos frames
     let tries = 0;
     let raf = 0;
     const tryFocus = () => {
       const el = ref.current;
-      if (!el) return;
+      if (!el || done.current) return;
       el.focus({ preventScroll: true });
-      if (document.activeElement === el) {
-        const extra = api.takeTypeAhead();
-        if (extra) {
-          const v = (seed === null ? "" : el.value) + extra;
-          el.value = v;
-          el.setSelectionRange(v.length, v.length);
-          setValue(v);
-        } else if (seed === null) el.select();
-        else el.setSelectionRange(el.value.length, el.value.length);
-      } else if (tries++ < 90) raf = requestAnimationFrame(tryFocus);
+      if (document.activeElement !== el) {
+        if (tries++ < 90) raf = requestAnimationFrame(tryFocus);
+      } else if (untouched.current) el.select();
+      else el.setSelectionRange(el.value.length, el.value.length);
+      drain();
     };
     tryFocus();
-    return () => cancelAnimationFrame(raf);
-  }, [seed, api]);
-
-  const finish = (after: AfterEdit) => {
-    if (done.current) return;
-    done.current = true;
-    api.commitTitle(id, value.trim(), after);
-  };
+    return () => {
+      stop();
+      cancelAnimationFrame(raf);
+    };
+  }, [api]);
 
   const field = (
     <textarea
@@ -53,7 +71,10 @@ export default function EditField({ id, initial, seed, bar }: { id: string; init
       rows={1}
       aria-label="Título del nodo"
       placeholder="Escribe el paso o detalle"
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => {
+        untouched.current = false;
+        setValue(e.target.value);
+      }}
       onBlur={() => finish("none")}
       onKeyDown={(e) => {
         e.stopPropagation();

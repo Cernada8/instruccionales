@@ -17,7 +17,10 @@ export interface EditorApi {
   toggleCollapse: (id: string) => void;
   play: (nodeId: string, videoId: string) => void;
   openLink: (l: NodeLink) => void;
-  takeTypeAhead: () => string;
+  /** siguiente tecla pendiente de escribir */
+  nextKey: () => string | undefined;
+  /** avisa cuando llegan teclas y el campo aún no tiene el foco */
+  onKeys: (fn: () => void) => () => void;
 }
 
 export const EditorCtx = createContext<EditorApi | null>(null);
