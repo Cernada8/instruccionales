@@ -20,6 +20,9 @@ function authError(message: string): string {
   return "No se ha podido completar. Inténtalo de nuevo.";
 }
 
+/** Esquema compartido que se quería copiar antes de tener cuenta. */
+const pendingCopy = () => localStorage.getItem("laboratorio.copiar");
+
 const strongEnough = (p: string) => p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
@@ -35,8 +38,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       setState(s);
       if (s.uid)
         syncLibrary(s.uid)
+          // si coincidió con la renovación de la sesión, el segundo intento ya lleva la nueva
+          .catch(() => new Promise((r) => setTimeout(r, 1500)).then(() => (alive ? syncLibrary() : undefined)))
           .then(() => flushDrafts((id) => Boolean(saverFor(id))))
-          .catch((e) => toast(friendlyError(e), { tone: "error" }));
+          .catch((e) => alive && toast(friendlyError(e), { tone: "error" }));
     };
     // lo que hay en el dispositivo se ve ya; la sesión se comprueba mientras tanto
     const known = rememberedUid();
@@ -48,7 +53,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     const online = () => void readSession().then(apply);
     window.addEventListener("online", online);
     // al volver a la app, trae lo que hayas cambiado en otro dispositivo
-    const seen = () => !document.hidden && useLibrary.getState().uid && void syncLibrary().catch(() => {});
+    const seen = () => {
+      if (document.hidden || !useLibrary.getState().uid) return;
+      void readSession().then((r) => (r.session || !isCloud ? syncLibrary() : undefined)).catch(() => {});
+    };
     document.addEventListener("visibilitychange", seen);
     window.addEventListener("focus", seen);
     const sub = isCloud
@@ -70,7 +78,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   if (isShared) return <>{children}</>;
   if (!state) return null;
   if (recovery && state.session) return <Login initial="recovery" onDone={() => setRecovery(false)} />;
-  if (!state.uid) return <Login initial="in" />;
+  if (!state.uid) return <Login initial={pendingCopy() ? "up" : "in"} />;
   return <>{children}</>;
 }
 
@@ -98,7 +106,8 @@ function Login({ initial, onDone }: { initial: Mode; onDone?: () => void }) {
     }
     setBusy(true);
     const sb = supabase();
-    const redirect = window.location.origin;
+    const token = pendingCopy();
+    const redirect = window.location.origin + (token ? `/s/${token}` : "");
     try {
       if (mode === "in") {
         const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
@@ -129,8 +138,8 @@ function Login({ initial, onDone }: { initial: Mode; onDone?: () => void }) {
   };
 
   const copy: Record<Mode, { lead: string; cta: string }> = {
-    in: { lead: "Entra en tu laboratorio. Cada cuenta es privada: lo que guardes solo lo ves tú, salvo que lo compartas.", cta: "Entrar" },
-    up: { lead: "Crea tu cuenta gratis. Tus esquemas son privados salvo los que decidas compartir.", cta: "Crear cuenta" },
+    in: { lead: pendingCopy() ? "Entra y el esquema que estabas viendo se copia solo a tu laboratorio." : "Entra en tu laboratorio. Cada cuenta es privada: lo que guardes solo lo ves tú, salvo que lo compartas.", cta: "Entrar" },
+    up: { lead: pendingCopy() ? "Crea tu cuenta gratis y el esquema que estabas viendo se copia solo a tu laboratorio." : "Crea tu cuenta gratis. Tus esquemas son privados salvo los que decidas compartir.", cta: "Crear cuenta" },
     forgot: { lead: "Escribe tu email y te mandamos un enlace para elegir una contraseña nueva.", cta: "Enviar enlace" },
     recovery: { lead: "Elige tu nueva contraseña.", cta: "Guardar contraseña" },
   };

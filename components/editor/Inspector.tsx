@@ -2,6 +2,7 @@
 import { startTransition, useState } from "react";
 import { motion } from "motion/react";
 import { TAGS } from "@/lib/categories";
+import { DEL } from "@/lib/keys";
 import { isGeneric, uid } from "@/lib/tree";
 import type { TreeNode, VideoLink } from "@/lib/types";
 import { formatTime, parseTime, parseVideo, providerName, safeUrl, thumbnail } from "@/lib/video";
@@ -88,7 +89,7 @@ export default function Inspector({ node, isRoot, description, onDescription, on
       <header>
         <h2>{isRoot ? "Esquema" : "Nodo"}</h2>
         {!isRoot && (
-          <button className="btn icon ghost danger" onClick={onDelete} aria-label="Eliminar nodo y su rama" title="Eliminar nodo (Supr)">
+          <button className="btn icon ghost danger" onClick={onDelete} aria-label="Eliminar nodo y su rama" title={`Eliminar nodo (${DEL})`}>
             <Trash />
           </button>
         )}
@@ -99,7 +100,7 @@ export default function Inspector({ node, isRoot, description, onDescription, on
       <div className="inspector-scroll">
         <label className="field">
           <span>{isRoot ? "Nombre del instruccional" : "Título"}</span>
-          <input className="input" maxLength={300} value={node.title} onChange={(e) => onChange({ title: e.target.value }, `title-${node.id}`)} />
+          <textarea className="input title-field" rows={1} maxLength={300} value={node.title} onChange={(e) => onChange({ title: e.target.value.replace(/\n/g, " ") }, `title-${node.id}`)} />
           {!isRoot && isGeneric(node) && node.notes && <small className="hint">Ponle un nombre propio: lo encontrarás antes y al repasar te preguntará por él.</small>}
         </label>
 

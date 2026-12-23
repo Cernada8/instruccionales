@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { ALT, DEL, MOD } from "@/lib/keys";
 import Dialog from "@/components/ui/Dialog";
 import { Copy } from "@/components/ui/icons";
 import { setShare, useLibrary } from "@/lib/library";
@@ -142,13 +143,13 @@ const KEYS: [React.ReactNode, string][] = [
   ["Escribir", "Cambiar el título del nodo seleccionado"],
   [<kbd key="k">F2</kbd>, "Editar el título sin borrarlo"],
   ["Flechas", "Moverte por el esquema"],
-  [<><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></>, "Subir o bajar el nodo"],
+  [<><kbd>{ALT}</kbd> <kbd>↑</kbd> <kbd>↓</kbd></>, "Subir o bajar el nodo"],
   [<kbd key="k">Espacio</kbd>, "Plegar o desplegar la rama"],
-  [<kbd key="k">Supr</kbd>, "Borrar el nodo y lo que cuelga de él"],
-  [<><kbd>Ctrl</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd></>, "Copiar, cortar y pegar ramas, también entre esquemas"],
-  [<><kbd>Ctrl</kbd> <kbd>D</kbd></>, "Duplicar la rama"],
-  [<><kbd>Ctrl</kbd> <kbd>Z</kbd></>, "Deshacer; con Mayús, rehacer"],
-  [<><kbd>Ctrl</kbd> <kbd>K</kbd></>, "Buscar en todos tus esquemas"],
+  [<kbd key="k">{DEL}</kbd>, "Borrar el nodo y lo que cuelga de él"],
+  [<><kbd>{MOD}</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd></>, "Copiar, cortar y pegar ramas, también entre esquemas"],
+  [<><kbd>{MOD}</kbd> <kbd>D</kbd></>, "Duplicar la rama"],
+  [<><kbd>{MOD}</kbd> <kbd>Z</kbd></>, "Deshacer; con Mayús, rehacer"],
+  [<><kbd>{MOD}</kbd> <kbd>K</kbd></>, "Buscar en todos tus esquemas"],
 ];
 
 export function HelpDialog({ onClose }: { onClose: () => void }) {

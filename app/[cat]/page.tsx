@@ -90,8 +90,8 @@ export default function CategoryPage() {
               <h3>Aún no hay esquemas de {category.name.toLowerCase()}</h3>
               <p>Importa tus mapas de XMind tal cual o empieza uno desde cero.</p>
               <ol>
-                <li>Cada nodo es un paso o un detalle. Con <kbd>Tab</kbd> creas uno dentro y con <kbd>Enter</kbd> otro al lado.</li>
-                <li>Pega enlaces de YouTube o Bilibili en el panel derecho y elige el minuto exacto.</li>
+                <li>Cada nodo es un paso o un detalle. Tócalo y pulsa + para colgar otro dentro.</li>
+                <li>Pega enlaces de YouTube o Bilibili en los detalles del nodo y elige el minuto exacto.</li>
                 <li>Todo se guarda solo. Después, «Repasar» te pregunta las técnicas para que se te queden.</li>
               </ol>
               <div className="empty-actions">

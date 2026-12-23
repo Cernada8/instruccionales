@@ -1,13 +1,18 @@
 "use client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import ImportModal from "@/components/ui/ImportModal";
 import TopBar from "@/components/ui/TopBar";
 import { CATEGORIES } from "@/lib/categories";
 import { useHud } from "@/lib/hud-store";
-import { activeSchemas, useLibrary } from "@/lib/library";
+import { activeSchemas, createSchema, useLibrary } from "@/lib/library";
+import { friendlyError } from "@/lib/repo";
+import { SAMPLE } from "@/lib/sample";
 import { buildSession } from "@/lib/study";
-import type { CategoryId } from "@/lib/types";
+import { importMarkdown } from "@/lib/tree";
+import type { CategoryId, TreeNode } from "@/lib/types";
+import { toast } from "@/lib/ui-store";
 
 export default function Home() {
   const router = useRouter();
@@ -17,6 +22,18 @@ export default function Home() {
   const session = useMemo(() => buildSession(list, reviews), [list, reviews]);
   const count = (id: CategoryId) => list.filter((s) => s.category === id).length;
   const due = session.due.length, fresh = session.fresh.length;
+
+  const [importing, setImporting] = useState(false);
+  const start = async (docs: { title: string; nodes: TreeNode[] }[]) => {
+    try {
+      let last;
+      for (const d of docs) last = await createSchema("guardia", d);
+      setImporting(false);
+      if (last) router.push(docs.length === 1 ? `/guardia/${last.id}` : "/guardia");
+    } catch (e) {
+      toast(friendlyError(e), { tone: "error" });
+    }
+  };
 
   useEffect(() => {
     setScene("home");
@@ -73,6 +90,22 @@ export default function Home() {
           })}
         </nav>
         <div className="home-foot">
+          {ready && !list.length && (
+            <>
+              <button className="today is-quiet" onClick={() => void start([importMarkdown(SAMPLE, "Ejemplo")])}>
+                <span>
+                  <strong>Empieza con un ejemplo</strong>
+                  <small>Un barrido de media guardia ya montado</small>
+                </span>
+              </button>
+              <button className="today is-quiet" onClick={() => setImporting(true)}>
+                <span>
+                  <strong>Trae tus mapas de XMind</strong>
+                  <small>Se guardan en Guardia</small>
+                </span>
+              </button>
+            </>
+          )}
           {due + fresh > 0 && (
             <Link className="today" href="/repaso">
               <b>{due + fresh}</b>
@@ -92,6 +125,7 @@ export default function Home() {
           )}
         </div>
       </main>
+      {importing && <ImportModal onClose={() => setImporting(false)} onImport={start} />}
     </>
   );
 }

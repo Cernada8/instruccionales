@@ -38,7 +38,6 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
           if (!readOnly) api.startEdit(node.id);
         }}
       >
-        <div className="hnode-glow" aria-hidden />
         <Mastery level={mastery} />
         <Tag tag={node.tag} />
         {editing ? (
@@ -58,7 +57,7 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
               e.stopPropagation();
               api.toggleCollapse(node.id);
             }}
-            aria-label={node.collapsed ? `Desplegar ${hiddenChildren} nodos` : "Plegar rama"}
+            aria-label={node.collapsed ? `Desplegar «${node.title}», ${hiddenChildren} nodos` : `Plegar «${node.title}»`}
             title={node.collapsed ? "Desplegar rama (Espacio)" : "Plegar rama (Espacio)"}
           >
             {node.collapsed ? hiddenChildren : "–"}
@@ -66,7 +65,8 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
         )}
         {!readOnly && <button
           className="add-child"
-          aria-label="Añadir nodo hijo"
+          aria-label={`Añadir dentro de «${node.title}»`}
+          tabIndex={selected ? 0 : -1}
           title="Añadir hijo (Tab)"
           onClick={(e) => {
             e.stopPropagation();
@@ -79,7 +79,8 @@ function HoloNodeImpl({ data, selected }: NodeProps<HoloFlowNode>) {
       {depth > 0 && !readOnly && (
         <button
           className="add-sibling nodrag"
-          aria-label="Añadir nodo debajo"
+          aria-label={`Añadir debajo de «${node.title}»`}
+          tabIndex={selected ? 0 : -1}
           title="Añadir debajo (Enter)"
           onClick={(e) => {
             e.stopPropagation();

@@ -1,5 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
+import { MotionConfig } from "motion/react";
 import { useEffect } from "react";
 import AuthGate from "./AuthGate";
 import Palette from "./Palette";
@@ -17,7 +18,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     }
   }, []);
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <HoloScene />
       <div className="scanlines" aria-hidden />
       <AuthGate>
@@ -26,6 +27,6 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <Palette />
       </AuthGate>
       <Toaster />
-    </>
+    </MotionConfig>
   );
 }

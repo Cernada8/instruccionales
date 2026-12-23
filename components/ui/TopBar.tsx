@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { combo } from "@/lib/keys";
 import { useLibrary } from "@/lib/library";
 import { isCloud } from "@/lib/repo";
 import { openPalette } from "@/lib/ui-store";
@@ -39,10 +40,10 @@ export default function TopBar({ crumbs = [], children, guest }: { crumbs?: Crum
       {!isCloud && <span className="local-banner" title="Configura Supabase para guardar en la nube">Modo local</span>}
       {!guest && (
         <>
-          <button className="btn ghost top-search" onClick={() => openPalette()} aria-label="Buscar en todos tus esquemas (Ctrl+K)">
+          <button className="btn ghost top-search" onClick={() => openPalette()} aria-label={`Buscar en todos tus esquemas (${combo("K")})`}>
             <Search />
             <span>Buscar</span>
-            <kbd>Ctrl K</kbd>
+            <kbd>{combo("K")}</kbd>
           </button>
           <Link href="/cuenta" className="btn icon ghost" aria-label="Tu cuenta, papelera y copias" title="Tu cuenta">
             <User />

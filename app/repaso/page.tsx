@@ -111,7 +111,7 @@ function Review() {
                 <h1>Repaso terminado</h1>
                 <p>
                   {done === 1 ? "Has repasado 1 técnica." : `Has repasado ${done} técnicas.`}{" "}
-                  {failed ? (failed === 1 ? "Una se te ha resistido y volverá mañana." : `${failed} se te han resistido y volverán mañana.`) : "Te han salido todas."}
+                  {failed ? (failed === 1 ? "Una se te ha resistido y volverá mañana." : `${failed} se te han resistido y volverán mañana.`) : done === 1 ? "Te ha salido." : "Te han salido todas."}
                 </p>
               </>
             ) : (

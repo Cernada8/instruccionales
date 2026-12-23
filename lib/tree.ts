@@ -70,7 +70,7 @@ export function stepsOf(text: string): string[] {
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .map((l) => l.replace(STEP_LINE, "").trim());
+    .map((l) => l.replace(STEP_LINE, "").replace(/\*\*(.+?)\*\*/g, "$1").trim());
 }
 
 export type Side = "root" | "right" | "left";
@@ -88,14 +88,15 @@ export const V_GAP = 22;
 
 export function nodeWidth(depth: number, n?: TreeNode) {
   if (n && isStepList(n.notes)) return 340;
-  return depth === 0 ? 280 : depth === 1 ? 260 : 240;
+  // los títulos que son frases enteras necesitan más ancho para leerse sin cortar
+  return depth === 0 || (n && n.title.length > 70) ? 320 : depth === 1 ? 260 : 240;
 }
 
 /** Altura estimada antes de que el DOM la mida. */
 export function estimateHeight(n: TreeNode, depth: number) {
   const w = nodeWidth(depth, n) - 32;
   const charW = depth === 0 ? 11 : 8;
-  const lines = Math.min(3, Math.max(1, Math.ceil(((n.title.length || 8) * charW) / w)));
+  const lines = Math.min(9, Math.max(1, Math.ceil(((n.title.length || 8) * charW) / w)));
   let h = 26 + lines * (depth === 0 ? 26 : 20);
   if (n.notes && isStepList(n.notes)) {
     const steps = stepsOf(n.notes).slice(0, 12);

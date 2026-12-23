@@ -29,6 +29,7 @@ import {
 import type { NodeLink, Schema, SchemaDoc, TreeNode, VideoLink } from "@/lib/types";
 import { dialogOpen, nodeHref, openPalette, toast } from "@/lib/ui-store";
 import { parseVideo, safeUrl } from "@/lib/video";
+import { combo, DEL } from "@/lib/keys";
 import { exportXmind } from "@/lib/xmind";
 import { ConflictDialog, HelpDialog, HistoryDialog, ShareDialog } from "./Dialogs";
 import HoloEdge, { type HoloFlowEdge } from "./HoloEdge";
@@ -48,6 +49,20 @@ interface History {
   future: TreeNode[][];
   lastKey: string | null;
   lastAt: number;
+}
+
+/** Con "reducir movimiento" activado, el mapa salta en vez de deslizarse. */
+const ms = (n: number) => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : n);
+const frameKey = (id: string) => `laboratorio.encuadre.${id}`;
+
+/** La primera vez, un mapa grande se abre plegado: se ven todas las ramas y se lee desde el principio. */
+function firstLook(schema: Schema, focus: string | null): TreeNode[] {
+  const all = settleBranches(schema.nodes);
+  const seen = `laboratorio.visto.${schema.id}`;
+  if (all.length <= 25 || focus || all.some((n) => n.collapsed) || window.matchMedia(NARROW).matches || localStorage.getItem(VIEW_KEY) === "list" || localStorage.getItem(seen)) return all;
+  if (schema.id !== "shared") localStorage.setItem(seen, "1");
+  const kids = childrenMap(all);
+  return all.map((n) => (n.parentId && kids.get(n.id)?.length ? { ...n, collapsed: true } : n));
 }
 
 const isTyping = (el: EventTarget | null) =>
@@ -76,7 +91,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   const rf = useReactFlow<HoloFlowNode, HoloFlowEdge>();
   const category = getCategory(schema.category)!;
 
-  const [hist, setHist] = useState<History>({ past: [], present: settleBranches(schema.nodes), future: [], lastKey: null, lastAt: 0 });
+  const [hist, setHist] = useState<History>(() => ({ past: [], present: firstLook(schema, focus), future: [], lastKey: null, lastAt: 0 }));
   const nodes = hist.present;
   const histRef = useRef(nodes);
   histRef.current = nodes;
@@ -120,6 +135,8 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
   /** teclas pulsadas mientras el campo del nodo nuevo aún no está listo: se aplican en orden, sin perder ninguna */
   const keys = useRef<string[]>([]);
   const drain = useRef<(() => void) | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const zoomRef = useRef("");
 
   const root = getRoot(nodes);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
@@ -331,7 +348,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       if (!p) return;
       const z = Math.max(zoom, rf.getZoom());
       const panel = window.innerWidth > 860 ? 200 : 0;
-      void rf.setCenter(p.x + nodeWidth(p.depth, p.node) / 2 + panel / z, p.y + 40, { zoom: z, duration });
+      void rf.setCenter(p.x + nodeWidth(p.depth, p.node) / 2 + panel / z, p.y + 40, { zoom: z, duration: ms(duration) });
     },
     [rf],
   );
@@ -347,6 +364,17 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       const target = wanted.current ?? selectedRef.current;
       wanted.current = null;
       if (target && placedRef.current.some((p) => p.node.id === target)) return centerOn(target, 0.9);
+      // vuelve a donde lo dejaste, si desde ahí se ve algo
+      try {
+        const v = JSON.parse(localStorage.getItem(frameKey(schema.id)) ?? "null") as { x: number; y: number; zoom: number } | null;
+        const visible = v && placedRef.current.some((p) => {
+          const x = p.x * v.zoom + v.x, y = p.y * v.zoom + v.y;
+          return x > 0 && x < window.innerWidth - 200 && y > 80 && y < window.innerHeight - 120;
+        });
+        if (visible) return void rf.setViewport(v);
+      } catch {
+        /* se encuadra como siempre */
+      }
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const p of placedRef.current) {
         const sz = sizeOf(p);
@@ -355,16 +383,16 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       }
       const W = window.innerWidth, H = window.innerHeight - 160;
       const fit = Math.min(W / (maxX - minX + 160), H / (maxY - minY + 80));
-      if (fit >= 0.62) return void rf.fitView({ padding: 0.2, maxZoom: 1.05, duration: 500 });
+      if (fit >= 0.8) return void rf.fitView({ padding: 0.2, maxZoom: 1.05, duration: ms(500) });
       // Mapa grande: que se vean al menos todas las ramas principales, sin alejar hasta que no se lea
       const r = placedRef.current.find((p) => p.depth === 0);
       const tops = placedRef.current.filter((p) => p.depth <= 1);
       const spanY = 2 * Math.max(200, ...tops.map((p) => Math.abs(p.y - (r?.y ?? 0)) + 60));
-      const z = Math.min(0.72, Math.max(0.6, Math.min(H / spanY, W / 1100)));
-      if (r) void rf.setViewport({ x: W / 2 - (r.x + 140) * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z }, { duration: 500 });
+      const z = Math.min(0.95, Math.max(0.8, Math.min(H / spanY, W / 1100)));
+      if (r) void rf.setViewport({ x: W / 2 - (r.x + 140) * z, y: 80 + H / 2 - (r.y + 40) * z, zoom: z }, { duration: ms(500) });
     }, 60);
     return () => clearTimeout(t);
-  }, [measureTick, rf, view, centerOn]);
+  }, [measureTick, rf, view, centerOn, schema.id]);
 
   useEffect(() => {
     const id = pendingFocus.current;
@@ -378,7 +406,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     const right = window.innerWidth - 40 - (inspectorOpen && selectedId && window.innerWidth > 860 ? 420 : 0);
     if (a.x < 40 || b.x > right || a.y < 90 || b.y > window.innerHeight - 100) {
       const z = rf.getZoom();
-      void rf.setCenter(p.x + w / 2 + (window.innerWidth - 40 - right) / 2 / z, p.y + 30, { zoom: z, duration: 450 });
+      void rf.setCenter(p.x + w / 2 + (window.innerWidth - 40 - right) / 2 / z, p.y + 30, { zoom: z, duration: ms(450) });
     }
   }, [placed, rf, inspectorOpen, selectedId, view]);
 
@@ -451,8 +479,9 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       update((prev) => prev.filter((x) => !gone.has(x.id)));
       setSelectedId(next?.id ?? null);
       setEditingId(null);
+      if (gone.size > 1) toast(`Rama borrada: ${gone.size} nodos`, { action: { label: "Deshacer", run: undo } });
     },
-    [byId, nodes, kids, update],
+    [byId, nodes, kids, update, undo],
   );
 
   const commitTitle = useCallback(
@@ -496,9 +525,16 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
       const n = byId.get(id);
       if (!n) return;
       patchNode(id, { collapsed: !n.collapsed }, "fold");
+      // al desplegar, la rama entera queda a la vista
+      if (n.collapsed && view === "map")
+        setTimeout(() => {
+          const show = [id, ...(kids.get(id) ?? []).map((k) => k.id)].map((x) => ({ id: x }));
+          const side = inspectorOpen && selectedRef.current && window.innerWidth > 860 ? "450px" : "40px";
+          void rf.fitView({ nodes: show, padding: { top: "90px", bottom: "110px", left: "40px", right: side }, minZoom: 0.8, maxZoom: Math.max(0.8, Math.min(1.05, rf.getZoom())), duration: ms(400) });
+        }, 380);
       if (!n.collapsed && selectedId && descendants(nodes, id).has(selectedId)) setSelectedId(id);
     },
-    [byId, patchNode, selectedId, nodes],
+    [byId, patchNode, selectedId, nodes, kids, rf, view, inspectorOpen],
   );
 
   /** Cuelga nodos ya preparados de `parentId` y selecciona el primero. */
@@ -534,7 +570,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
     const top = root.id;
     update((prev) => prev.map((n) => (n.id !== top && kids.get(n.id)?.length && Boolean(n.collapsed) === allFolded ? { ...n, collapsed: !allFolded } : n)));
     setSelectedId(null);
-    setTimeout(() => void rf.fitView({ padding: 0.2, maxZoom: 1.05, duration: 450 }), 380);
+    setTimeout(() => void rf.fitView({ padding: 0.2, maxZoom: 1.05, duration: ms(450) }), 380);
   };
   const openLink = (l: NodeLink) => {
     if (l.schemaId === schema.id) return byId.has(l.nodeId) ? reveal(l.nodeId) : toast("Esa técnica ya no está en este esquema.", { tone: "error" });
@@ -858,7 +894,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
         )}
       </TopBar>
 
-      <main className={`editor-root is-${view}`} style={{ ["--accent" as string]: category.color }} onClick={releaseFocus}>
+      <main ref={mainRef} className={`editor-root is-${view}`} style={{ ["--accent" as string]: category.color }} onClick={releaseFocus}>
         {view === "list" ? (
           <Outline root={root} kids={kids} color={branchColor} mastery={mastery} selectedId={selectedId} editing={editingId ? { id: editingId, seed } : null} onOpen={() => !readOnly && setInspectorOpen(true)} />
         ) : (
@@ -878,6 +914,13 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
             setSelectedId(null);
             setEditingId(null);
           }}
+          onMove={(_, v) => {
+            // los botones + y – no encogen con el mapa
+            const z = String(Math.round(v.zoom * 20) / 20);
+            if (zoomRef.current !== z) mainRef.current?.style.setProperty("--z", (zoomRef.current = z));
+          }}
+          onMoveEnd={(_, v) => firstFit.current && !readOnly && localStorage.setItem(frameKey(schema.id), JSON.stringify(v))}
+          ariaLabelConfig={{ "controls.ariaLabel": "Zoom", "controls.zoomIn.ariaLabel": "Acercar", "controls.zoomOut.ariaLabel": "Alejar", "minimap.ariaLabel": "Vista general del mapa" }}
           onNodeDragStart={onNodeDragStart}
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
@@ -906,10 +949,11 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
             maskColor="rgba(2, 10, 18, 0.6)"
             style={{ width: 160, height: 100, marginRight: panel ? 430 : 16 }}
           />
-          <Controls showInteractive={false} position="bottom-left" />
+          <Controls showInteractive={false} showFitView={false} position="bottom-left" />
         </ReactFlow>
         )}
       </main>
+      <div className="sr-only" aria-live="polite">{sel && !editingId ? `${sel.title || "Sin título"}, ${kids.get(sel.id)?.length ?? 0} dentro` : ""}</div>
 
       <div className={`tool-dock hud-panel ${panel ? "with-panel" : ""}`} role="toolbar" aria-label="Herramientas del esquema" onClick={releaseFocus}>
         {!readOnly && (
@@ -920,14 +964,14 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
             <button className="btn icon ghost" disabled={!sel} onClick={() => sel && addSibling(sel.id)} title="Añadir debajo (Enter)" aria-label="Añadir un nodo debajo">
               <Sibling />
             </button>
-            <button className="btn icon ghost danger" disabled={!sel?.parentId} onClick={() => sel && removeNode(sel.id)} title="Eliminar (Supr)" aria-label="Eliminar el nodo">
+            <button className="btn icon ghost danger" disabled={!sel?.parentId} onClick={() => sel && removeNode(sel.id)} title={`Eliminar (${DEL})`} aria-label="Eliminar el nodo">
               <Trash />
             </button>
             <span className="divider" />
-            <button className="btn icon ghost" disabled={!hist.past.length} onClick={undo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
+            <button className="btn icon ghost" disabled={!hist.past.length} onClick={undo} title={`Deshacer (${combo("Z")})`} aria-label="Deshacer">
               <Undo />
             </button>
-            <button className="btn icon ghost" disabled={!hist.future.length} onClick={redo} title="Rehacer (Ctrl+Mayús+Z)" aria-label="Rehacer">
+            <button className="btn icon ghost" disabled={!hist.future.length} onClick={redo} title={`Rehacer (${combo("Mayús+Z")})`} aria-label="Rehacer">
               <Redo />
             </button>
             <span className="divider" />
@@ -940,7 +984,7 @@ function EditorInner({ schema, saver, focus = null, readOnly = false, actions }:
           {allFolded ? <Unfold /> : <Fold />}
         </button>
         {view === "map" && (
-          <button className="btn icon ghost only-wide" onClick={() => void rf.fitView({ padding: 0.2, duration: 500, maxZoom: 1.1 })} title="Encuadrar todo" aria-label="Encuadrar todo">
+          <button className="btn icon ghost only-wide" onClick={() => void rf.fitView({ padding: 0.2, duration: ms(500), maxZoom: 1.1 })} title="Encuadrar todo" aria-label="Encuadrar todo">
             <Center />
           </button>
         )}
